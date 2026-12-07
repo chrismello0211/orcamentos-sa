@@ -1,0 +1,54 @@
+// Gera o site estático em dist/ (o que vai para o GitHub Pages).
+// Uso: node build.mjs            (SITE_URL=https://.../ para links absolutos de pré-visualização)
+import * as esbuild from 'esbuild';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+const SITE = process.env.SITE_URL || './';
+const OUT = 'dist';
+
+await fs.rm(OUT, { recursive: true, force: true });
+await fs.mkdir(OUT, { recursive: true });
+
+const result = await esbuild.build({
+  entryPoints: ['src/main.jsx'],
+  bundle: true,
+  splitting: true,
+  format: 'esm',
+  outdir: `${OUT}/assets`,
+  entryNames: 'app-[hash]',
+  chunkNames: 'chunk-[hash]',
+  assetNames: '[name]-[hash]',
+  minify: true,
+  target: ['es2022', 'safari15', 'chrome100', 'firefox100'],
+  jsx: 'automatic',
+  jsxImportSource: 'preact',
+  loader: { '.woff2': 'file' },
+  alias: { re2js: './src/stubs/re2js.js' },
+  define: { 'process.env.NODE_ENV': '"production"' },
+  metafile: true,
+  legalComments: 'none',
+  logLevel: 'warning',
+});
+
+const outputs = Object.keys(result.metafile.outputs);
+const rel = (p) => path.relative(OUT, p).split(path.sep).join('/');
+const pick = (re) => {
+  const f = outputs.find((o) => re.test(o));
+  if (!f) throw new Error(`saída não encontrada: ${re}`);
+  return rel(f);
+};
+const js = pick(/assets\/app-[^/]+\.js$/);
+const css = pick(/assets\/app-[^/]+\.css$/);
+const font = pick(/onest-latin-wght-normal-[^/]+\.woff2$/);
+
+let html = await fs.readFile('index.html', 'utf8');
+html = html.replaceAll('__JS__', js).replaceAll('__CSS__', css).replaceAll('__FONT__', font).replaceAll('__SITE__', SITE);
+await fs.writeFile(`${OUT}/index.html`, html);
+await fs.cp('public', OUT, { recursive: true });
+await fs.writeFile(`${OUT}/.nojekyll`, '');
+
+const sizes = await Promise.all(
+  outputs.filter((o) => /\.(js|css)$/.test(o)).map(async (o) => [rel(o), (await fs.stat(o)).size]),
+);
+for (const [f, s] of sizes.sort((a, b) => b[1] - a[1])) console.log(`${(s / 1024).toFixed(1).padStart(8)} KB  ${f}`);

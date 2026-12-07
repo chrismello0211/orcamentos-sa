@@ -1,0 +1,50 @@
+# Duas pessoas no mesmo quadro (modo local): presença, edição refletida na outra aba e destaque.
+import time
+from playwright.sync_api import sync_playwright
+BASE = 'http://localhost:8765/?local'
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+    ctx = b.new_context(viewport={'width': 1280, 'height': 820}, locale='pt-BR')
+    a = ctx.new_page()
+    a.goto(BASE + '#/novo')
+    a.evaluate('localStorage.clear(); sessionStorage.clear()')
+    a.goto(BASE + '#/novo')
+    a.fill('.landing__form input >> nth=1', 'Priscila')
+    a.click('.landing__form .btn')
+    a.wait_for_selector('.empty__title')
+    board = a.url.split('#/')[1]
+    a.fill('.quickadd__name', '10 sacos de cimento CP-II')
+    a.press('.quickadd__name', 'Enter')
+    a.fill('.quickadd__name', 'Areia média')
+    a.fill('.quickadd__qty', '3')
+    a.fill('.quickadd__unit', 'm3')
+    a.press('.quickadd__name', 'Enter')
+    a.wait_for_selector('.row >> nth=1')
+    # segunda pessoa: mesma origem, outra "pessoa" (troca o nome guardado só nesta aba)
+    bpage = ctx.new_page()
+    bpage.add_init_script("sessionStorage.setItem('orc:client', 'clientB123456789')")
+    bpage.goto(f'{BASE}#/{board}')
+    bpage.wait_for_selector('.row')
+    # muda o nome da pessoa B pelo menu
+    bpage.click('button[aria-label="Mais opções"]')
+    bpage.click('text=Trocar meu nome')
+    bpage.fill('.name-form input', 'Alinny')
+    bpage.click('.name-form .btn--primary')
+    time.sleep(0.5)
+    a.bring_to_front(); a.evaluate('document.dispatchEvent(new Event("visibilitychange"))')
+    time.sleep(0.8)
+    print('A vê presença:', a.eval_on_selector_all('.presence .avatar', 'els => els.map(e => e.title)'))
+    # B adiciona cotação; A deve ver na hora, com destaque
+    bpage.click('.row >> nth=0 >> .qchip--add')
+    bpage.fill('.qform input[role=combobox]', 'Leroy Merlin')
+    bpage.fill('.qform__price input', '34,90')
+    bpage.click('.qform .btn--primary')
+    time.sleep(0.25)
+    print('A vê cotação:', a.inner_text('.row >> nth=0 >> .cell--quotes').replace('\n', ' '))
+    print('A destaque:', a.eval_on_selector('.row >> nth=0', 'e => e.className'))
+    a.screenshot(path='/tmp/shots/20-sync-a.png')
+    # quem cotou
+    a.click('.row >> nth=0 >> .row__title')
+    a.wait_for_selector('.qcard__meta')
+    print('meta:', a.inner_text('.qcard__meta'))
+    b.close()

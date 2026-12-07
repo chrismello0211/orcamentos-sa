@@ -1,0 +1,139 @@
+// Acesso ao Firebase: login anônimo + Firestore com cache offline e sincronia em tempo real.
+import { initializeApp } from 'firebase/app';
+import {
+  initializeAuth,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
+  inMemoryPersistence,
+  onAuthStateChanged,
+  signInAnonymously,
+} from 'firebase/auth';
+import {
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  memoryLocalCache,
+  doc,
+  collection,
+  onSnapshot,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  writeBatch,
+  serverTimestamp,
+  Timestamp,
+} from 'firebase/firestore';
+import { firebaseConfig } from '../firebase-config.js';
+
+let instance = null;
+
+function plain(data) {
+  const out = {};
+  for (const [k, v] of Object.entries(data || {})) {
+    out[k] = v instanceof Timestamp ? v.toMillis() : v;
+  }
+  return out;
+}
+
+export function firestoreBackend() {
+  if (instance) return instance;
+  const app = initializeApp(firebaseConfig);
+
+  let auth;
+  try {
+    auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence] });
+  } catch {
+    auth = initializeAuth(app, { persistence: inMemoryPersistence });
+  }
+
+  let db;
+  try {
+    db = initializeFirestore(app, {
+      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+      ignoreUndefinedProperties: true,
+    });
+  } catch {
+    db = initializeFirestore(app, { localCache: memoryLocalCache(), ignoreUndefinedProperties: true });
+  }
+
+  const ready = new Promise((resolve, reject) => {
+    let asked = false;
+    const stop = onAuthStateChanged(
+      auth,
+      (user) => {
+        if (user) {
+          resolve(user);
+          return;
+        }
+        if (asked) return;
+        asked = true;
+        signInAnonymously(auth).catch((err) => {
+          stop();
+          reject(err);
+        });
+      },
+      reject,
+    );
+  });
+
+  const ref = (path) => doc(db, path);
+
+  const toOps = (b, op) => {
+    if (op.op === 'set') b.set(ref(op.path), op.data, op.merge ? { merge: true } : {});
+    else if (op.op === 'update') b.update(ref(op.path), op.data);
+    else if (op.op === 'del') b.delete(ref(op.path));
+  };
+
+  instance = {
+    kind: 'firestore',
+    ready,
+    newId: (collPath) => doc(collection(db, collPath)).id,
+    now: () => serverTimestamp(),
+    watchDoc(path, onData, onError) {
+      return onSnapshot(
+        ref(path),
+        { includeMetadataChanges: true },
+        (snap) =>
+          onData({
+            exists: snap.exists(),
+            data: snap.exists() ? plain(snap.data({ serverTimestamps: 'estimate' })) : null,
+            fromCache: snap.metadata.fromCache,
+            pending: snap.metadata.hasPendingWrites,
+          }),
+        onError,
+      );
+    },
+    watchColl(path, onData, onError) {
+      let first = true;
+      return onSnapshot(
+        collection(db, path),
+        { includeMetadataChanges: true },
+        (snap) => {
+          const docs = snap.docs.map((d) => ({ id: d.id, data: plain(d.data({ serverTimestamps: 'estimate' })) }));
+          const changes = first
+            ? []
+            : snap.docChanges().map((c) => ({
+                type: c.type,
+                id: c.doc.id,
+                local: c.doc.metadata.hasPendingWrites,
+                data: plain(c.doc.data({ serverTimestamps: 'estimate' })),
+              }));
+          if (!snap.metadata.fromCache) first = false;
+          onData({ docs, changes, fromCache: snap.metadata.fromCache, pending: snap.metadata.hasPendingWrites });
+        },
+        onError,
+      );
+    },
+    set: (path, data, merge) => setDoc(ref(path), data, merge ? { merge: true } : {}),
+    update: (path, data) => updateDoc(ref(path), data),
+    del: (path) => deleteDoc(ref(path)),
+    async batch(ops) {
+      for (let i = 0; i < ops.length; i += 450) {
+        const b = writeBatch(db);
+        ops.slice(i, i + 450).forEach((op) => toOps(b, op));
+        await b.commit();
+      }
+    },
+  };
+  return instance;
+}

@@ -1,0 +1,61 @@
+rules_version = '2';
+
+// Regras do app "Orçamentos SA".
+// - Só quem passou pelo login anônimo do app consegue ler/escrever.
+// - Cada quadro mora em /boards/{id} e o id é um segredo longo que só existe no link.
+//   Ninguém consegue listar os quadros, então sem o link não há como chegar aos dados.
+// - Os campos são validados (tipo e tamanho) para evitar lixo no banco.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function authed() { return request.auth != null; }
+    function okBoard(boardId) { return boardId.size() >= 20 && boardId.size() <= 40; }
+    function d() { return request.resource.data; }
+    function has(k) { return k in d() && d()[k] != null; }
+    function optStr(k, max) { return !has(k) || (d()[k] is string && d()[k].size() <= max); }
+    function optNum(k) { return !has(k) || d()[k] is number; }
+    function optBool(k) { return !has(k) || d()[k] is bool; }
+    function reqStr(k, max) { return has(k) && d()[k] is string && d()[k].size() > 0 && d()[k].size() <= max; }
+    function meta() { return optStr('createdBy', 60) && optStr('updatedBy', 60); }
+
+    match /boards/{boardId} {
+      allow get: if authed() && okBoard(boardId);
+      allow list, delete: if false;
+      allow create, update: if authed() && okBoard(boardId) && d().size() <= 20
+        && optStr('title', 120) && optNum('extraOrderCost') && optNum('targetQuotes')
+        && optNum('tolerancePct') && meta();
+
+      match /items/{id} {
+        allow read, delete: if authed() && okBoard(boardId);
+        allow create, update: if authed() && okBoard(boardId) && d().size() <= 30
+          && reqStr('name', 300) && optStr('spec', 2000) && optStr('unit', 40)
+          && optStr('category', 80) && optStr('notes', 5000) && optNum('qty')
+          && optNum('order') && optStr('decision', 64) && optBool('bought')
+          && optNum('approved') && optStr('approvedPer', 10) && meta();
+      }
+
+      match /suppliers/{id} {
+        allow read, delete: if authed() && okBoard(boardId);
+        allow create, update: if authed() && okBoard(boardId) && d().size() <= 30
+          && reqStr('name', 120) && optStr('phone', 60) && optStr('url', 1000)
+          && optNum('freight') && optNum('freeShippingFrom') && optNum('minOrder')
+          && optNum('discountPct') && optStr('leadTime', 120) && optStr('payment', 300)
+          && optStr('notes', 5000) && optStr('email', 200) && optStr('address', 500)
+          && optStr('orderAdvance', 120) && optStr('bulk', 20) && optStr('logo', 200000) && meta();
+      }
+
+      match /quotes/{id} {
+        allow read, delete: if authed() && okBoard(boardId);
+        allow create, update: if authed() && okBoard(boardId) && d().size() <= 30
+          && reqStr('itemId', 64) && reqStr('supplierId', 64) && optNum('price')
+          && optStr('availability', 20) && optStr('url', 1000) && optStr('notes', 2000) && meta();
+      }
+
+      match /presence/{id} {
+        allow read, delete: if authed() && okBoard(boardId);
+        allow create, update: if authed() && okBoard(boardId) && d().size() <= 10
+          && optStr('name', 60) && optStr('color', 20) && optStr('tab', 30);
+      }
+    }
+  }
+}
