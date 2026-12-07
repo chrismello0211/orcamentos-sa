@@ -126,7 +126,7 @@ function ItemPanel({ item, d, close }) {
             <h3 id="quotes-title" class="h3">
               Cotações <span class="muted">{opts.length || ''}</span>
             </h3>
-            {opts.length > 0 && <span class="quotes__hint">Marque onde comprar</span>}
+            {opts.length > 0 && <span class="quotes__hint">{item.decision ? 'Loja escolhida marcada' : 'Toque no círculo da loja onde vai comprar'}</span>}
           </div>
 
           {opts.length > 0 && (
@@ -150,7 +150,8 @@ function ItemPanel({ item, d, close }) {
                       class="qcard__pick"
                       role="radio"
                       aria-checked={chosen}
-                      aria-label={chosen ? `Comprar em ${s?.name} (escolhida)` : `Comprar em ${s?.name}`}
+                      aria-label={chosen ? `${s?.name} é a loja escolhida. Toque para desmarcar` : `Escolher ${s?.name} para comprar`}
+                      title={chosen ? 'Loja escolhida. Toque para desmarcar' : 'Escolher esta loja para comprar'}
                       onClick={() => a.setDecision(item.id, chosen ? null : o.supplierId)}
                       disabled={!Number.isFinite(o.price)}
                     >

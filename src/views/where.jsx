@@ -9,10 +9,11 @@ import { qtyLabel, unitShort } from '../lib/units.js';
 import { optimize, planFromDecisions, qtyOf, toCents, overApproved } from '../lib/analysis.js';
 import { ApprovalNote } from './materials.jsx';
 import { exportExcel } from '../lib/export-lazy.js';
+import { budgetHref } from '../routes.js';
 import { Check, FileSpreadsheet, Printer, TriangleAlert, Store, PackageCheck, Info, Copy, ShieldAlert } from 'lucide';
 
 export function WhereView() {
-  const { session, ui } = useBoard();
+  const { session, ui, boardId } = useBoard();
   const d = useDerived();
   const extra = d.board?.extraOrderCost || 0;
   const result = useMemo(() => optimize({ items: d.itemList, suppliers: d.suppliers, index: d.index, extraOrderCost: extra }), [d, extra]);
@@ -36,12 +37,12 @@ export function WhereView() {
           <p class="empty__text">
             {d.itemList.length
               ? 'Assim que vocês registrarem as cotações, aqui aparece a combinação de lojas que sai mais barata, já contando frete e pedido mínimo.'
-              : 'Comece pela lista de materiais na aba Materiais. Depois de cotar, esta aba mostra onde vale a pena comprar cada coisa.'}
+              : 'Comece pela lista de materiais deste orçamento. Depois de cotar, aqui aparece onde vale a pena comprar cada coisa.'}
           </p>
           <div class="empty__actions">
-            <button class="btn btn--primary" onClick={() => (location.hash = `#/${session.boardId}`)}>
-              Ir para Materiais
-            </button>
+            <a class="btn btn--primary" href={budgetHref(boardId, d.budget?.id)}>
+              Ir para materiais e cotações
+            </a>
           </div>
         </div>
       </section>
@@ -190,10 +191,10 @@ export function WhereView() {
           <div class="extra-cost">
             <label for="extra-cost">Cada loja a mais custa</label>
             <NumberField id="extra-cost" money prefix="R$" value={extra || 0} allowEmpty={false} onSave={(v) => session.actions.updateBoard({ extraOrderCost: v || 0 })} />
-            <p class="field__hint">Use para pesar o trabalho de buscar em mais um lugar (deslocamento, tempo). Vale para todas.</p>
+            <p class="field__hint">Use para pesar o trabalho de buscar em mais um lugar (deslocamento, tempo). Vale para todos os orçamentos.</p>
             <label for="tolerance">Tolerância sobre o aprovado</label>
             <NumberField id="tolerance" suffix="%" value={d.tolerance} allowEmpty={false} onSave={(v) => session.actions.updateBoard({ tolerancePct: v ?? 10 })} />
-            <p class="field__hint">Até esse percentual acima do valor aprovado, pode comprar sem pedir autorização.</p>
+            <p class="field__hint">Até esse percentual acima do valor aprovado, pode comprar sem pedir autorização. Vale para todos os orçamentos.</p>
           </div>
         </div>
       </div>
@@ -214,7 +215,7 @@ function AuthBox({ plan, d }) {
     const apr = plan.needAuth.reduce((s, r) => s + r.approval.total, 0);
     const got = plan.needAuth.reduce((s, r) => s + r.line, 0);
     const text = [
-      `Pedido de autorização: ${d.board?.title || 'Orçamentos'} (${dateStr(Date.now())})`,
+      `Pedido de autorização: ${d.budget?.name || d.board?.title || 'Orçamento'} (${dateStr(Date.now())})`,
       `Itens acima do valor aprovado + ${d.tolerance}%:`,
       ...lines,
       `Total desses itens: aprovado ${cents(apr)}; cotado ${cents(got)}.`,
@@ -267,7 +268,7 @@ function Plan({ plan, d }) {
 
   const exportNow = async () => {
     try {
-      await exportExcel(d, d.board?.title || 'Orçamentos');
+      await exportExcel(d, d.budget ? `${d.board?.title || 'Orçamentos'} - ${d.budget.name}` : d.board?.title || 'Orçamentos');
     } catch (err) {
       console.error(err);
       toast('Não deu para gerar o Excel. Tente de novo.', { tone: 'bad' });
@@ -293,7 +294,7 @@ function Plan({ plan, d }) {
   return (
     <section class="plan" id="plano" aria-labelledby="plan-title">
       <p class="print-head">
-        {d.board?.title || 'Orçamentos'}: plano de compra de {dateStr(Date.now())}
+        {d.budget?.name || d.board?.title || 'Orçamentos'}: plano de compra de {dateStr(Date.now())}
       </p>
       <div class="plan__head">
         <div>

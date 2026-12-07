@@ -17,14 +17,15 @@ Disjuntor 20A 4 unidades
 Cabo flexível 2,5mm 100m"""
 
 def seed_quotes(pg):
-    # completa cotações direto no banco local, para ter um cenário rico
-    pg.evaluate("""() => {
-      const db = JSON.parse(localStorage.getItem('orc-local-db-v1'));
-      // (lê o estado atual, completa e grava de volta pelo backend do app)
-      const board = Object.keys(db).find(k => /^boards\\/[^/]+$/.test(k));
-      const items = Object.keys(db).filter(k => k.startsWith(board + '/items/')).map(k => ({ id: k.split('/').pop(), ...db[k] }));
-      const sups = Object.keys(db).filter(k => k.startsWith(board + '/suppliers/')).map(k => ({ id: k.split('/').pop(), ...db[k] }));
-      const mk = (name, extra) => { let s = sups.find(x => x.name === name); if (!s) { const id = 'sup' + Math.random().toString(36).slice(2, 12) + 'xxxxxxxxx'; s = { id, name }; db[board + '/suppliers/' + id] = { name, phone: '', url: '', leadTime: '', payment: '', notes: '', freight: null, freeShippingFrom: null, minOrder: null, discountPct: null, createdAt: Date.now(), createdBy: 'Alinny', updatedAt: Date.now(), updatedBy: 'Alinny', ...extra }; } else { Object.assign(db[board + '/suppliers/' + s.id], extra); } return s.id; };
+    # completa as cotações pelas próprias ações do app (gravam no orçamento aberto e na lista geral)
+    return pg.evaluate("""() => {
+      const s = window.__orcSession;
+      const st = () => s.store.get();
+      const mk = (name, extra) => {
+        const x = Object.values(st().suppliers).find((v) => v.name === name);
+        if (x) { s.actions.updateSupplier(x.id, extra); return x.id; }
+        return s.actions.addSupplier({ name, ...extra });
+      };
       const L = mk('Leroy Merlin', { freight: 0, phone: '(11) 4020-5376', url: 'leroymerlin.com.br', payment: 'Pix ou cartão em 10x', leadTime: '2 dias úteis' });
       const C = mk('Casa do Construtor', { freight: 60, freeShippingFrom: 800, discountPct: 5, phone: '11 98765-4321', payment: 'Pix com 5% de desconto' });
       const T = mk('Tintas Real', { freight: 35, minOrder: 150 });
@@ -39,17 +40,14 @@ def seed_quotes(pg):
         'Fita crepe 48mm': [[L, 9.9], [T, 7.8]],
         'Disjuntor 20A': [[L, 16.9], [E, 12.4]],
       };
-      const who = ['Alinny', 'Fernanda'];
       let n = 0;
-      for (const it of items) {
-        const list = prices[it.name]; if (!list) continue;
-        for (const [sid, price] of list) {
-          const id = it.id + '_' + sid; if (db[board + '/quotes/' + id]) continue;
-          db[board + '/quotes/' + id] = { itemId: it.id, supplierId: sid, price, availability: 'ok', url: '', notes: '', createdAt: Date.now() - (n * 3600e3), createdBy: who[n % 2], updatedAt: Date.now() - (n++ * 3600e3), updatedBy: who[n % 2] };
+      for (const it of Object.values(st().items)) {
+        for (const [sid, price] of prices[it.name] || []) {
+          if (st().quotes[it.id + '_' + sid]) continue;
+          s.actions.saveQuote(it.id, sid, { price });
+          n++;
         }
       }
-      const ops = Object.entries(db).filter(([k]) => k.startsWith(board)).map(([path, data]) => ({ op: 'set', path, data }));
-      window.__orcBackend.batch(ops);
       return n;
     }""")
 
@@ -66,8 +64,12 @@ with sync_playwright() as p:
     pg.click('.landing__form .btn')
     pg.wait_for_selector('.empty__title')
 
-    # colar lista
-    pg.click('text=Colar lista')
+    # orçamento novo, já abrindo o colar lista
+    pg.click('.empty .btn--primary')
+    pg.fill('.dialog input.input', 'Orçamento Priscila, obra da sede')
+    pg.click('.dialog__actions .btn--primary')
+    pg.wait_for_selector('.paste__area')
+    budget_url = pg.url
     pg.fill('.paste__area', LIST)
     pg.wait_for_selector('.paste__row')
     rows = pg.eval_on_selector_all('.paste__row', "els => els.map(e => [...e.querySelectorAll('input')].map(i => i.type === 'checkbox' ? i.checked : i.value))")
@@ -132,8 +134,10 @@ with sync_playwright() as p:
     pg.screenshot(path=f'{SHOTS}/09-supplier-drawer.png')
     pg.keyboard.press('Escape')
 
-    # onde comprar
-    pg.click('.tab:has-text("Onde comprar")')
+    # onde comprar (volta ao orçamento)
+    pg.goto(budget_url)
+    pg.wait_for_selector('.row')
+    pg.click('.subtab:has-text("Onde comprar")')
     pg.wait_for_selector('.suggest')
     time.sleep(0.3)
     pg.screenshot(path=f'{SHOTS}/10-where.png', full_page=True)
@@ -163,7 +167,7 @@ with sync_playwright() as p:
     mp.goto(BASE + '#/novo')
     mp.evaluate('s => { const o = JSON.parse(s); for (const k in o) localStorage.setItem(k, o[k]); }', state)
     board = pg.url.split('#/')[1].split('/')[0]
-    mp.goto(f'{BASE}#/{board}')
+    mp.goto(budget_url)
     mp.wait_for_selector('.row')
     time.sleep(0.3)
     mp.screenshot(path=f'{SHOTS}/12-m-list.png')
@@ -172,7 +176,7 @@ with sync_playwright() as p:
     time.sleep(0.4)
     mp.screenshot(path=f'{SHOTS}/13-m-drawer.png')
     mp.keyboard.press('Escape')
-    mp.goto(f'{BASE}#/{board}/onde-comprar')
+    mp.goto(budget_url + '/onde-comprar')
     mp.wait_for_selector('.suggest')
     time.sleep(0.3)
     mp.screenshot(path=f'{SHOTS}/14-m-where.png', full_page=True)

@@ -17,14 +17,16 @@ with sync_playwright() as p:
     pg.on('console', lambda m: errors.append(m.text) if m.type == 'error' and 'favicons' not in m.text and 'Failed to load resource' not in m.text else None)
     pg.goto(BASE + '#/novo'); pg.evaluate('localStorage.clear()'); pg.goto(BASE + '#/novo')
     pg.fill('.landing__form input >> nth=1', 'Priscila'); pg.click('.landing__form .btn'); pg.wait_for_selector('.empty__title')
-    pg.click('text=Colar lista'); pg.fill('.paste__area', LIST); pg.wait_for_selector('.paste__row')
+    pg.click('.empty .btn--primary'); pg.fill('.dialog input.input', 'Orçamento Alinny, reforma'); pg.click('.dialog__actions .btn--primary')
+    pg.wait_for_selector('.paste__area'); budget_url = pg.url
+    pg.fill('.paste__area', LIST); pg.wait_for_selector('.paste__row')
     print('paste rows:', pg.eval_on_selector_all('.paste__row', "els => els.map(e => [...e.querySelectorAll('input')].map(i => i.type === 'checkbox' ? i.checked : i.value))"))
     print('per toggle:', pg.locator('.paste__per').count())
     pg.screenshot(path=f'{S}/40-paste-values.png')
     pg.click('.dialog__actions .btn--primary'); pg.wait_for_selector('.row >> nth=3')
     # cotações e fornecedores
     pg.evaluate("""() => {
-      const B = window.__orcBackend; const bid = location.hash.split('/')[1]; const base = 'boards/' + bid;
+      const B = window.__orcBackend; const parts = location.hash.split('/'); const bid = parts[1]; const base = 'boards/' + bid; const qbase = base + '/budgets/' + parts[3];
       const items = Object.values(window.__orcSession.store.get().items); const now = Date.now();
       const S = [['sL','Leroy Merlin',{freight:0, url:'leroymerlin.com.br', phone:'(11) 4020-5376', leadTime:'2 dias úteis', payment:'Pix ou cartão em 10x', bulk:'yes'}],
                  ['sC','Casa do Construtor',{freight:60, freeShippingFrom:800, discountPct:5, phone:'11 98765-4321', email:'vendas@casadoconstrutor.com.br', address:'Av. Paulista, 1000, São Paulo', leadTime:'1 dia', orderAdvance:'2 dias antes', payment:'Pix com 5% de desconto', bulk:'partial'}],
@@ -32,7 +34,7 @@ with sync_playwright() as p:
       const ops = S.map(([id,name,ex]) => ({op:'set', path: base + '/suppliers/' + id + 'xxxxxxxxxxxxxxxxx', data:{name, ...ex, createdAt: now, createdBy:'Alinny', updatedAt: now, updatedBy:'Alinny'}}));
       const price = {'Cimento CP-II 50kg':[34.9,32.5,null],'Areia média':[129,118,null],'Tinta acrílica branca 18L':[319.9,299,289.9],'Fita crepe 48mm':[9.9,null,7.8]};
       for (const it of items) { (price[it.name] || []).forEach((v,i) => { if (v == null) return; const sid = S[i][0] + 'xxxxxxxxxxxxxxxxx';
-        ops.push({op:'set', path: base + '/quotes/' + it.id + '_' + sid, data:{itemId: it.id, supplierId: sid, price: v, availability:'ok', createdAt: now, createdBy:'Fernanda', updatedAt: now, updatedBy:'Fernanda'}}); }); }
+        ops.push({op:'set', path: qbase + '/quotes/' + it.id + '_' + sid, data:{itemId: it.id, supplierId: sid, price: v, availability:'ok', createdAt: now, createdBy:'Fernanda', updatedAt: now, updatedBy:'Fernanda'}}); }); }
       return B.batch(ops);
     }""")
     time.sleep(0.4)
@@ -50,7 +52,7 @@ with sync_playwright() as p:
     pg.keyboard.press('Escape'); time.sleep(0.3)
     pg.screenshot(path=f'{S}/44-catalog.png', full_page=True)
     # onde comprar
-    pg.click('.tab:has-text("Onde comprar")'); pg.wait_for_selector('.suggest')
+    pg.goto(budget_url + '/onde-comprar'); pg.wait_for_selector('.suggest')
     print('suggest:', pg.inner_text('.suggest__title').replace('\n', ' '))
     print('warns:', pg.inner_text('.suggest__warns').replace('\n', ' | ') if pg.locator('.suggest__warns').count() else '-')
     pg.click('text=Usar esta combinação'); time.sleep(0.3)
@@ -71,7 +73,7 @@ with sync_playwright() as p:
     mp.evaluate('s => { localStorage.setItem("orc-local-db-v1", s); localStorage.setItem("orc:me", JSON.stringify({name:"Alinny"})); }', state)
     mp.goto(f'{BASE}#/{board}/fornecedores'); mp.wait_for_selector('.scard'); time.sleep(0.4)
     mp.screenshot(path=f'{S}/46-m-catalog.png', full_page=True)
-    mp.goto(f'{BASE}#/{board}'); mp.reload(); mp.wait_for_selector('.row'); time.sleep(0.3)
+    mp.goto(budget_url); mp.reload(); mp.wait_for_selector('.row'); time.sleep(0.3)
     mp.screenshot(path=f'{S}/47-m-list.png')
     print('errors:', errors or 'none')
     b.close()

@@ -1,4 +1,5 @@
-// Gera a planilha .xlsx com o mapa de cotação, o plano de compra, as cotações e as lojas.
+// Gera as planilhas .xlsx: a de um orçamento (mapa de cotação, plano, cotações, lojas)
+// e a geral (orçamentos, lista geral de materiais com preços, catálogo de fornecedores).
 import ExcelJS from 'exceljs';
 import { buildIndex, bestOption, planFromDecisions, qtyOf, storeCost, approvalOf, complianceOf } from './analysis.js';
 import { qtyLabel, unitShort } from './units.js';
@@ -39,6 +40,12 @@ function titleRows(ws, title, subtitle) {
   ws.getCell('A2').font = { size: 10, color: { argb: MUTED } };
 }
 
+/** O Excel não guarda fuso: grava a hora como ela aparece aqui (horário local). */
+function localDate(ms) {
+  const d = new Date(ms);
+  return new Date(ms - d.getTimezoneOffset() * 60000);
+}
+
 function stamp() {
   return new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 }
@@ -63,7 +70,7 @@ export async function exportExcel(d, title) {
   const ws = wb.addWorksheet('Mapa de cotação', { views: [{ state: 'frozen', xSplit: 1, ySplit: 4 }] });
   titleRows(ws, title, `Mapa de cotação (preço por unidade). Gerado em ${stamp()}. Amarelo = menor preço; verde = loja escolhida.`);
   const fixed = ['Material', 'Especificação', 'Qtd', 'Unidade', ...(hasApproval ? ['Aprovado (total)', `Limite (+${tol}%)`] : [])];
-  const tail = ['Menor preço', 'Comprar em', 'Preço escolhido', 'Total escolhido', 'Situação', ...(hasApproval ? ['Valor aprovado'] : [])];
+  const tail = ['Menor preço', 'Loja escolhida', 'Preço escolhido', 'Total escolhido', 'Situação', ...(hasApproval ? ['Valor aprovado'] : [])];
   const F = fixed.length;
   headerRow(ws, [...fixed, ...sups.map((s) => s.name), ...tail], 4);
   ws.getColumn(1).width = 34;
@@ -303,7 +310,7 @@ export async function exportExcel(d, title) {
       x.getCell(10).value = q.updatedBy || q.createdBy || '';
       const t = q.updatedAt || q.createdAt;
       if (t) {
-        x.getCell(11).value = new Date(t);
+        x.getCell(11).value = localDate(t);
         x.getCell(11).numFmt = 'dd/mm/yyyy hh:mm';
       }
       qr++;
@@ -311,14 +318,20 @@ export async function exportExcel(d, title) {
   }
   if (qr > 2) wq.autoFilter = { from: { row: 1, column: 1 }, to: { row: qr - 1, column: 11 } };
 
-  /* ---------- 4. Catálogo de fornecedores ---------- */
+  catalogSheet(wb, sups);
+
+  await download(wb, title);
+}
+
+/** Aba "Catálogo de fornecedores" (com logotipo). */
+function catalogSheet(wb, sups) {
   const wl = wb.addWorksheet('Catálogo de fornecedores', { views: [{ state: 'frozen', ySplit: 1, xSplit: 2 }] });
   headerRow(
     wl,
-    ['Logo', 'Fornecedor', 'Telefone/WhatsApp', 'E-mail', 'Endereço', 'Site', 'Prazo de entrega', 'Antecedência para pedir', 'Pagamento', 'Grandes quantidades', 'Frete', 'Frete grátis a partir de', 'Pedido mínimo', 'Desconto à vista (%)', 'Observações'],
+    ['Logo', 'Fornecedor', 'Dimensão / setor', 'Telefone/WhatsApp', 'E-mail', 'Endereço', 'Site', 'Prazo de entrega', 'Antecedência para pedir', 'Pagamento', 'Grandes quantidades', 'Frete', 'Frete grátis a partir de', 'Pedido mínimo', 'Desconto à vista (%)', 'Observações'],
     1,
   );
-  [9, 26, 18, 26, 34, 24, 16, 18, 22, 14, 12, 14, 14, 12, 30].forEach((w, i) => (wl.getColumn(i + 1).width = w));
+  [9, 26, 18, 18, 26, 34, 24, 16, 18, 22, 14, 12, 14, 14, 12, 30].forEach((w, i) => (wl.getColumn(i + 1).width = w));
   sups.forEach((s, i) => {
     const rowN = i + 2;
     const x = wl.getRow(rowN);
@@ -326,23 +339,24 @@ export async function exportExcel(d, title) {
     x.alignment = { vertical: 'middle', wrapText: true };
     x.getCell(2).value = s.name;
     x.getCell(2).font = { bold: true };
-    x.getCell(3).value = s.phone || '';
-    x.getCell(4).value = s.email ? { text: s.email, hyperlink: `mailto:${s.email}` } : '';
-    x.getCell(5).value = s.address || '';
+    x.getCell(3).value = s.sector || '';
+    x.getCell(4).value = s.phone || '';
+    x.getCell(5).value = s.email ? { text: s.email, hyperlink: `mailto:${s.email}` } : '';
+    x.getCell(6).value = s.address || '';
     const link = safeUrl(s.url);
-    if (link) x.getCell(6).value = { text: link, hyperlink: link };
-    x.getCell(7).value = s.leadTime || '';
-    x.getCell(8).value = s.orderAdvance || '';
-    x.getCell(9).value = s.payment || '';
-    x.getCell(10).value = BULK[s.bulk] || '';
-    [['freight', 11], ['freeShippingFrom', 12], ['minOrder', 13]].forEach(([k, c]) => {
+    if (link) x.getCell(7).value = { text: link, hyperlink: link };
+    x.getCell(8).value = s.leadTime || '';
+    x.getCell(9).value = s.orderAdvance || '';
+    x.getCell(10).value = s.payment || '';
+    x.getCell(11).value = BULK[s.bulk] || '';
+    [['freight', 12], ['freeShippingFrom', 13], ['minOrder', 14]].forEach(([k, c]) => {
       if (Number.isFinite(s[k])) {
         x.getCell(c).value = s[k];
         x.getCell(c).numFmt = BRL;
       }
     });
-    if (Number.isFinite(s.discountPct)) x.getCell(14).value = s.discountPct;
-    x.getCell(15).value = s.notes || '';
+    if (Number.isFinite(s.discountPct)) x.getCell(15).value = s.discountPct;
+    x.getCell(16).value = s.notes || '';
     const m = /^data:image\/(png|jpe?g|gif);base64,(.+)$/.exec(s.logo || '');
     if (m) {
       try {
@@ -353,14 +367,19 @@ export async function exportExcel(d, title) {
       }
     }
   });
+  if (sups.length) wl.autoFilter = { from: { row: 1, column: 2 }, to: { row: sups.length + 1, column: 16 } };
+}
 
+async function download(wb, title) {
   const buf = await wb.xlsx.writeBuffer();
   const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-  const safeTitle = String(title || 'Orcamentos')
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^\w\s-]/g, '')
-    .trim() || 'Orcamentos';
+  const safeTitle =
+    String(title || 'Orcamentos')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^\w\s-]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim() || 'Orcamentos';
   const day = new Date().toISOString().slice(0, 10);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -371,4 +390,107 @@ export async function exportExcel(d, title) {
     URL.revokeObjectURL(a.href);
     a.remove();
   }, 1500);
+}
+
+const BUDGET_STATUS = { open: 'Em andamento', done: 'Concluído', archived: 'Arquivado' };
+
+/** Planilha geral: orçamentos, lista geral de materiais (com o último preço de cada loja) e catálogo. */
+export async function exportGeneral(w, title) {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Orçamentos';
+  wb.created = new Date();
+  const suppliers = w.suppliers;
+
+  /* ---------- 1. Orçamentos ---------- */
+  const wo = wb.addWorksheet('Orçamentos', { views: [{ state: 'frozen', ySplit: 4 }] });
+  titleRows(wo, title, `Todos os orçamentos. Gerado em ${stamp()}.`);
+  headerRow(wo, ['Orçamento', 'Situação', 'Criado por', 'Criado em', 'Materiais', 'Com 2+ cotações', 'Com loja escolhida', 'Comprados', 'Plano (lojas escolhidas)', 'Menores preços', 'Aprovado', 'Para autorizar'], 4);
+  [40, 15, 16, 13, 11, 14, 16, 12, 18, 16, 16, 13].forEach((x, i) => (wo.getColumn(i + 1).width = x));
+  let r = 5;
+  for (const b of w.budgetList) {
+    const x = wo.getRow(r);
+    const sm = b.summary || {};
+    x.getCell(1).value = b.name;
+    x.getCell(1).font = { bold: true };
+    x.getCell(2).value = BUDGET_STATUS[b.status || 'open'];
+    x.getCell(3).value = b.createdBy || '';
+    if (b.createdAt) {
+      x.getCell(4).value = localDate(b.createdAt);
+      x.getCell(4).numFmt = 'dd/mm/yyyy';
+    }
+    if (b.summary) {
+      x.getCell(5).value = sm.items || 0;
+      x.getCell(6).value = sm.ready || 0;
+      x.getCell(7).value = sm.decided || 0;
+      x.getCell(8).value = sm.bought || 0;
+      [[9, sm.plan], [10, sm.best], [11, sm.approved]].forEach(([c, v]) => {
+        if (v > 0) {
+          x.getCell(c).value = Math.round(v) / 100;
+          x.getCell(c).numFmt = BRL;
+        }
+      });
+      x.getCell(12).value = sm.auth || 0;
+      if (sm.auth > 0) x.getCell(12).font = { bold: true, color: { argb: 'FFC4313B' } };
+    }
+    r++;
+  }
+  if (w.budgetList.length) wo.autoFilter = { from: { row: 4, column: 1 }, to: { row: r - 1, column: 12 } };
+
+  /* ---------- 2. Lista geral ---------- */
+  const priced = new Map();
+  for (const m of w.materialList) for (const [sid, p] of Object.entries(m.prices || {})) if (suppliers[sid] && p?.price > 0) priced.set(sid, (priced.get(sid) || 0) + 1);
+  const sups = [...w.supplierList].sort((a, b) => (priced.get(b.id) || 0) - (priced.get(a.id) || 0) || a.name.localeCompare(b.name, 'pt-BR'));
+  const priceSups = sups.filter((s) => priced.get(s.id));
+  const wm = wb.addWorksheet('Lista geral', { views: [{ state: 'frozen', xSplit: 1, ySplit: 4 }] });
+  titleRows(wm, title, `Lista geral de materiais com o último preço de cada loja (por unidade). Gerado em ${stamp()}. Amarelo = menor preço.`);
+  const fixed = ['Material', 'Unidade', 'Categoria', 'Orçamentos', 'Último orçamento', 'Última qtd', 'Último aprovado (un.)', 'Menor preço', 'Loja do menor preço', 'Data do menor preço'];
+  headerRow(wm, [...fixed, ...priceSups.map((s) => s.name)], 4);
+  [36, 10, 16, 11, 30, 10, 16, 14, 22, 14].forEach((x, i) => (wm.getColumn(i + 1).width = x));
+  priceSups.forEach((_, i) => (wm.getColumn(fixed.length + 1 + i).width = 15));
+  r = 5;
+  for (const m of w.materialList) {
+    const x = wm.getRow(r);
+    const used = Object.keys(m.budgets || {}).filter((b) => w.budgets[b]);
+    const last = w.budgets[m.lastBudgetId] && used.includes(m.lastBudgetId) ? w.budgets[m.lastBudgetId] : null;
+    const prices = Object.entries(m.prices || {})
+      .filter(([sid, p]) => suppliers[sid] && p?.price > 0)
+      .sort((a, b) => a[1].price - b[1].price);
+    x.getCell(1).value = m.name;
+    x.getCell(2).value = unitShort(m.unit || 'un');
+    x.getCell(3).value = m.category || '';
+    x.getCell(4).value = used.length;
+    x.getCell(5).value = last ? last.name : '';
+    if (Number.isFinite(m.lastQty)) x.getCell(6).value = m.lastQty;
+    if (Number.isFinite(m.lastApproved) && m.lastApproved > 0) {
+      x.getCell(7).value = Math.round((m.lastApprovedPer === 'unit' ? m.lastApproved : m.lastApproved / (m.lastQty || 1)) * 100) / 100;
+      x.getCell(7).numFmt = BRL;
+    }
+    if (prices.length) {
+      const [sid, p] = prices[0];
+      x.getCell(8).value = p.price;
+      x.getCell(8).numFmt = BRL;
+      x.getCell(9).value = suppliers[sid].name;
+      if (p.at) {
+        x.getCell(10).value = localDate(p.at);
+        x.getCell(10).numFmt = 'dd/mm/yyyy';
+      }
+    }
+    priceSups.forEach((s, i) => {
+      const p = m.prices?.[s.id];
+      if (!(p?.price > 0)) return;
+      const c = x.getCell(fixed.length + 1 + i);
+      c.value = p.price;
+      c.numFmt = BRL;
+      if (prices.length > 1 && p.price === prices[0][1].price) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: MARKER } };
+      if (p.at) c.note = `Cotado em ${new Date(p.at).toLocaleDateString('pt-BR')}${w.budgets[p.budgetId] ? ` (${w.budgets[p.budgetId].name})` : ''}`;
+    });
+    x.alignment = { vertical: 'top', wrapText: true };
+    r++;
+  }
+  if (w.materialList.length) wm.autoFilter = { from: { row: 4, column: 1 }, to: { row: r - 1, column: fixed.length + priceSups.length } };
+
+  /* ---------- 3. Catálogo ---------- */
+  catalogSheet(wb, sups);
+
+  await download(wb, title);
 }

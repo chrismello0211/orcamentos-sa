@@ -18,6 +18,19 @@ service cloud.firestore {
     function reqStr(k, max) { return has(k) && d()[k] is string && d()[k].size() > 0 && d()[k].size() <= max; }
     function meta() { return optStr('createdBy', 60) && optStr('updatedBy', 60); }
 
+    function validItem() {
+      return d().size() <= 30
+        && reqStr('name', 300) && optStr('spec', 2000) && optStr('unit', 40)
+        && optStr('category', 80) && optStr('notes', 5000) && optNum('qty')
+        && optNum('order') && optStr('decision', 64) && optBool('bought')
+        && optNum('approved') && optStr('approvedPer', 10) && optStr('materialId', 64) && meta();
+    }
+    function validQuote() {
+      return d().size() <= 30
+        && reqStr('itemId', 64) && reqStr('supplierId', 64) && optNum('price')
+        && optStr('availability', 20) && optStr('url', 1000) && optStr('notes', 2000) && meta();
+    }
+
     match /boards/{boardId} {
       allow get: if authed() && okBoard(boardId);
       allow list, delete: if false;
@@ -25,13 +38,29 @@ service cloud.firestore {
         && optStr('title', 120) && optNum('extraOrderCost') && optNum('targetQuotes')
         && optNum('tolerancePct') && meta();
 
-      match /items/{id} {
+      // Orçamentos, cada um com seus itens e cotações
+      match /budgets/{budgetId} {
         allow read, delete: if authed() && okBoard(boardId);
         allow create, update: if authed() && okBoard(boardId) && d().size() <= 30
-          && reqStr('name', 300) && optStr('spec', 2000) && optStr('unit', 40)
-          && optStr('category', 80) && optStr('notes', 5000) && optNum('qty')
-          && optNum('order') && optStr('decision', 64) && optBool('bought')
-          && optNum('approved') && optStr('approvedPer', 10) && meta();
+          && reqStr('name', 160) && optStr('status', 20) && optStr('notes', 2000) && meta();
+
+        match /items/{id} {
+          allow read, delete: if authed() && okBoard(boardId);
+          allow create, update: if authed() && okBoard(boardId) && validItem();
+        }
+        match /quotes/{id} {
+          allow read, delete: if authed() && okBoard(boardId);
+          allow create, update: if authed() && okBoard(boardId) && validQuote();
+        }
+      }
+
+      // Lista geral de materiais (com o último preço de cada loja)
+      match /materials/{id} {
+        allow read, delete: if authed() && okBoard(boardId);
+        allow create, update: if authed() && okBoard(boardId) && d().size() <= 40
+          && reqStr('name', 300) && optStr('key', 300) && optStr('unit', 40)
+          && optStr('category', 80) && optStr('notes', 2000) && optNum('lastQty')
+          && optNum('lastApproved') && optStr('lastApprovedPer', 10) && optStr('lastBudgetId', 64) && meta();
       }
 
       match /suppliers/{id} {
@@ -41,20 +70,24 @@ service cloud.firestore {
           && optNum('freight') && optNum('freeShippingFrom') && optNum('minOrder')
           && optNum('discountPct') && optStr('leadTime', 120) && optStr('payment', 300)
           && optStr('notes', 5000) && optStr('email', 200) && optStr('address', 500)
-          && optStr('orderAdvance', 120) && optStr('bulk', 20) && optStr('logo', 200000) && meta();
-      }
-
-      match /quotes/{id} {
-        allow read, delete: if authed() && okBoard(boardId);
-        allow create, update: if authed() && okBoard(boardId) && d().size() <= 30
-          && reqStr('itemId', 64) && reqStr('supplierId', 64) && optNum('price')
-          && optStr('availability', 20) && optStr('url', 1000) && optStr('notes', 2000) && meta();
+          && optStr('orderAdvance', 120) && optStr('bulk', 20) && optStr('logo', 200000)
+          && optStr('sector', 120) && meta();
       }
 
       match /presence/{id} {
         allow read, delete: if authed() && okBoard(boardId);
         allow create, update: if authed() && okBoard(boardId) && d().size() <= 10
           && optStr('name', 60) && optStr('color', 20) && optStr('tab', 30);
+      }
+
+      // Formato antigo (antes dos orçamentos): o app move tudo para um orçamento ao abrir.
+      match /items/{id} {
+        allow read, delete: if authed() && okBoard(boardId);
+        allow create, update: if authed() && okBoard(boardId) && validItem();
+      }
+      match /quotes/{id} {
+        allow read, delete: if authed() && okBoard(boardId);
+        allow create, update: if authed() && okBoard(boardId) && validQuote();
       }
     }
   }

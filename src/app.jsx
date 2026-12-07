@@ -1,32 +1,43 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { BoardCtx, useBoard, useDerived, explainError } from './ctx.js';
+import { BoardCtx, useBoard, useDerived, useWorkspace, explainError } from './ctx.js';
 import { createStore, useStore } from './data/store.js';
 import { openBoard, createBoard, onlinePeople } from './data/session.js';
 import { firestoreBackend } from './data/backend-firestore.js';
 import { localBackend } from './data/backend-local.js';
 import { Icon, Toasts, ConfirmHost, Dialog, Menu, Avatar, TextField, toast, colorFor, useNow } from './ui/kit.jsx';
-import { plural, waLink, normalize } from './lib/format.js';
-import { MaterialsView, PasteDialog } from './views/materials.jsx';
+import { normalize } from './lib/format.js';
+import { PasteDialog } from './views/materials.jsx';
 import { ItemDrawer } from './views/item-drawer.jsx';
 import { SuppliersView, SupplierDrawer } from './views/suppliers.jsx';
-import { WhereView } from './views/where.jsx';
-import { exportExcel } from './lib/export-lazy.js';
+import { BudgetsView, BudgetScreen, NewBudgetDialog } from './views/budgets.jsx';
+import { GeneralView, MaterialDrawer, AddToBudgetDialog } from './views/general.jsx';
+import { exportExcel, exportGeneral } from './lib/export-lazy.js';
+import { tabHref, budgetHref } from './routes.js';
 import { Share2, Ellipsis, FileSpreadsheet, ClipboardPaste, UserPen, SquarePen, Copy, MessageCircle, CloudOff, Check, LoaderCircle, Tag, RefreshCw } from 'lucide';
 
 const TABS = [
-  ['materiais', 'Materiais'],
+  ['orcamentos', 'Orçamentos'],
+  ['materiais', 'Lista geral'],
   ['fornecedores', 'Fornecedores'],
-  ['onde-comprar', 'Onde comprar'],
 ];
 const TAB_NAMES = Object.fromEntries(TABS);
 
-/* ---------- rotas (#/<quadro>/<aba>) ---------- */
+/* ---------- rotas ----------
+   #/<quadro>                         orçamentos
+   #/<quadro>/materiais               lista geral
+   #/<quadro>/fornecedores            catálogo
+   #/<quadro>/o/<orçamento>           itens do orçamento
+   #/<quadro>/o/<orçamento>/onde-comprar
+*/
 function parseHash() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
-  if (parts[0] === 'novo') return { boardId: null, tab: null, landing: true };
+  if (parts[0] === 'novo') return { boardId: null, view: null, landing: true };
   const boardId = parts[0] && /^[A-Za-z0-9]{20,40}$/.test(parts[0]) ? parts[0] : null;
-  const tab = TAB_NAMES[parts[1]] ? parts[1] : 'materiais';
-  return { boardId, tab, landing: false };
+  if (parts[1] === 'o' && parts[2] && /^[A-Za-z0-9]{10,40}$/.test(parts[2])) {
+    return { boardId, view: 'budget', budgetId: parts[2], sub: parts[3] === 'onde-comprar' ? 'where' : 'items', landing: false };
+  }
+  const view = TAB_NAMES[parts[1]] ? parts[1] : 'orcamentos';
+  return { boardId, view, budgetId: null, sub: null, landing: false };
 }
 
 function useRoute() {
@@ -39,7 +50,7 @@ function useRoute() {
   return route;
 }
 
-export const tabHref = (boardId, tab) => `#/${boardId}${tab && tab !== 'materiais' ? `/${tab}` : ''}`;
+export { tabHref, budgetHref };
 
 /* ---------- quem sou eu (fica no aparelho) ---------- */
 function loadMe() {
@@ -91,7 +102,7 @@ export function App() {
     }
   }, [route.boardId, route.landing]);
   if (!route.boardId) return <Landing />;
-  return <BoardScreen key={route.boardId} boardId={route.boardId} tab={route.tab} />;
+  return <BoardScreen key={route.boardId} route={route} />;
 }
 
 /* ---------- tela inicial (criar quadro) ---------- */
@@ -152,7 +163,8 @@ function Landing() {
 }
 
 /* ---------- quadro aberto ---------- */
-function BoardScreen({ boardId, tab }) {
+function BoardScreen({ route }) {
+  const { boardId, view, budgetId, sub } = route;
   const [me, setMe] = useState(loadMe);
   const meRef = useRef(me);
   meRef.current = me;
@@ -173,7 +185,18 @@ function BoardScreen({ boardId, tab }) {
     } catch {
       /* ignore */
     }
-    const s = createStore({ itemId: null, itemFocus: null, supplierId: null, paste: false, share: false, name: false, matView });
+    const s = createStore({
+      itemId: null,
+      itemFocus: null,
+      supplierId: null,
+      materialId: null,
+      paste: false,
+      share: false,
+      name: false,
+      newBudget: null,
+      addToBudget: null,
+      matView,
+    });
     s.subscribe((st) => {
       try {
         localStorage.setItem('orc:matView', st.matView);
@@ -188,11 +211,18 @@ function BoardScreen({ boardId, tab }) {
     if (getBackend().kind === 'local') Object.assign(window, { __orcSession: session, __orcBackend: getBackend() }); // só para testes locais
     return () => session.dispose();
   }, [session]);
+
+  // abre/fecha o orçamento conforme a rota
   useEffect(() => {
-    session.actions.setTab(tab);
-    ui.set({ itemId: null, supplierId: null });
+    session.actions.openBudget(view === 'budget' ? budgetId : null);
+    session.actions.setTab(view === 'budget' ? `o:${budgetId}` : view);
+    ui.set({ itemId: null, supplierId: null, materialId: null });
     window.scrollTo(0, 0);
-  }, [tab]);
+  }, [view, budgetId]);
+  useEffect(() => {
+    ui.set({ itemId: null });
+    window.scrollTo(0, 0);
+  }, [sub]);
   useEffect(() => {
     if (me) session.actions.heartbeat();
   }, [me]);
@@ -200,14 +230,15 @@ function BoardScreen({ boardId, tab }) {
   const status = useStore(session.store, (s) => s.status);
   const error = useStore(session.store, (s) => s.error);
   const title = useStore(session.store, (s) => s.board?.title);
+  const budgetName = useStore(session.store, (s) => (s.budgetId ? s.budgets[s.budgetId]?.name : null));
   useEffect(() => {
     if (status === 'ready') lastBoard.set(boardId);
   }, [status]);
   useEffect(() => {
-    document.title = title ? `${title} | Orçamentos` : 'Orçamentos';
-  }, [title]);
+    document.title = budgetName ? `${budgetName} | ${title || 'Orçamentos'}` : title ? `${title} | Orçamentos` : 'Orçamentos';
+  }, [title, budgetName]);
 
-  const ctx = useMemo(() => ({ session, ui, me, setMe: (name) => setMe(saveMe(name)), boardId, tab }), [session, ui, me, tab]);
+  const ctx = useMemo(() => ({ session, ui, me, setMe: (name) => setMe(saveMe(name)), boardId, route }), [session, ui, me, route]);
 
   if (status === 'loading') return <Loading />;
   if (status === 'notfound')
@@ -233,13 +264,17 @@ function BoardScreen({ boardId, tab }) {
       <div class="app">
         <Header />
         <main class="main" id="conteudo">
-          {tab === 'materiais' && <MaterialsView />}
-          {tab === 'fornecedores' && <SuppliersView />}
-          {tab === 'onde-comprar' && <WhereView />}
+          {view === 'orcamentos' && <BudgetsView />}
+          {view === 'materiais' && <GeneralView />}
+          {view === 'fornecedores' && <SuppliersView />}
+          {view === 'budget' && <BudgetScreen budgetId={budgetId} sub={sub} />}
         </main>
         <ItemDrawer />
         <SupplierDrawer />
+        <MaterialDrawer />
         <PasteDialog />
+        <NewBudgetDialog />
+        <AddToBudgetDialog />
         <ShareDialog />
         <NameDialog open={!me} />
         <RenameDialog />
@@ -278,17 +313,21 @@ function Problem({ title, text, children }) {
 
 /* ---------- cabeçalho ---------- */
 function Header() {
-  const { session, ui, boardId, tab, me } = useBoard();
+  const { session, ui, boardId, route, me } = useBoard();
+  const w = useWorkspace();
   const d = useDerived();
+  const inBudget = route.view === 'budget';
   const exportNow = async () => {
     try {
-      await exportExcel(d, d.board?.title || 'Orçamentos');
+      if (inBudget && d.budget) await exportExcel(d, `${w.board?.title || 'Orçamentos'} - ${d.budget.name}`);
+      else await exportGeneral(w, w.board?.title || 'Orçamentos');
     } catch (err) {
       console.error(err);
       toast('Não deu para gerar o Excel. Tente de novo.', { tone: 'bad' });
     }
   };
-  const counts = { materiais: d.itemList.length, fornecedores: d.supplierList.length };
+  const counts = { orcamentos: w.openCount, materiais: w.materialList.length, fornecedores: w.supplierList.length };
+  const activeTab = inBudget ? 'orcamentos' : route.view;
   return (
     <header class="top">
       <div class="top__bar">
@@ -296,12 +335,12 @@ function Header() {
           Pular para o conteúdo
         </a>
         <div class="brand">
-          <span class="brand__mark" aria-hidden="true">
+          <a class="brand__mark" href={tabHref(boardId, 'orcamentos')} aria-label="Ir para os orçamentos">
             <Icon i={Tag} size={18} />
-          </span>
+          </a>
           <TextField
             class="input--board"
-            value={d.board?.title || ''}
+            value={w.board?.title || ''}
             required
             maxLength={120}
             onSave={(v) => session.actions.updateBoard({ title: v })}
@@ -320,8 +359,8 @@ function Header() {
             label="Mais opções"
             icon={Ellipsis}
             items={[
-              { label: 'Exportar Excel', icon: FileSpreadsheet, onClick: exportNow },
-              { label: 'Colar lista de materiais', icon: ClipboardPaste, onClick: () => ui.set({ paste: true }) },
+              { label: inBudget ? 'Exportar este orçamento (Excel)' : 'Exportar lista geral e fornecedores (Excel)', icon: FileSpreadsheet, onClick: exportNow },
+              inBudget && { label: 'Colar lista de materiais', icon: ClipboardPaste, onClick: () => ui.set({ paste: true }) },
               '-',
               { label: me ? `Trocar meu nome (${me.name})` : 'Informar meu nome', icon: UserPen, onClick: () => ui.set({ name: true }) },
               { label: 'Criar outro quadro', icon: SquarePen, onClick: () => (location.hash = '#/novo') },
@@ -331,7 +370,7 @@ function Header() {
       </div>
       <nav class="tabs" aria-label="Seções">
         {TABS.map(([key, label]) => (
-          <a key={key} class={`tab ${tab === key ? 'is-on' : ''}`} href={tabHref(boardId, key)} aria-current={tab === key ? 'page' : undefined}>
+          <a key={key} class={`tab ${activeTab === key ? 'is-on' : ''}`} href={tabHref(boardId, key)} aria-current={activeTab === key ? 'page' : undefined}>
             {label}
             {counts[key] > 0 && <span class="tab__n">{counts[key]}</span>}
           </a>
@@ -344,14 +383,20 @@ function Header() {
 function Presence() {
   const { session, me } = useBoard();
   const presence = useStore(session.store, (s) => s.presence);
+  const budgets = useStore(session.store, (s) => s.budgets);
   const now = useNow(15000);
   const people = onlinePeople(presence, me?.name, now);
   if (!people.length) return null;
+  const where = (tab) => {
+    if (!tab) return '';
+    if (tab.startsWith('o:')) return budgets[tab.slice(2)]?.name ? `, em ${budgets[tab.slice(2)].name}` : '';
+    return TAB_NAMES[tab] ? `, em ${TAB_NAMES[tab]}` : '';
+  };
   const label = people.length === 1 ? `${people[0].name} está com o quadro aberto agora` : `${people.map((p) => p.name).join(', ')} estão com o quadro aberto agora`;
   return (
     <div class="presence" title={label} aria-label={label}>
       {people.slice(0, 4).map((p) => (
-        <Avatar key={p.name} name={p.name} size={30} ring title={`${p.name}${p.tab && TAB_NAMES[p.tab] ? `, em ${TAB_NAMES[p.tab]}` : ''}`} />
+        <Avatar key={p.name} name={p.name} size={30} ring title={`${p.name}${where(p.tab)}`} />
       ))}
       {people.length > 4 && <span class="presence__more">+{people.length - 4}</span>}
     </div>
@@ -395,11 +440,17 @@ function SyncBadge() {
 
 /* ---------- compartilhar ---------- */
 function ShareDialog() {
-  const { ui, boardId } = useBoard();
-  const d = useDerived();
+  const { ui, boardId, route } = useBoard();
+  const w = useWorkspace();
   const open = useStore(ui, (s) => s.share);
-  const url = `${location.origin}${location.pathname}#/${boardId}`;
-  const title = d.board?.title || 'Orçamentos';
+  const inBudget = route.view === 'budget' && w.budgets[route.budgetId];
+  const [what, setWhat] = useState('board');
+  useEffect(() => {
+    if (open) setWhat(inBudget ? 'budget' : 'board');
+  }, [open]);
+  const base = `${location.origin}${location.pathname}`;
+  const url = what === 'budget' && inBudget ? `${base}${budgetHref(boardId, route.budgetId)}` : `${base}#/${boardId}`;
+  const title = what === 'budget' && inBudget ? inBudget.name : w.board?.title || 'Orçamentos';
   const wa = `https://wa.me/?text=${encodeURIComponent(`${title}: lista de materiais e cotações. Abra pelo link: ${url}`)}`;
   const copy = async () => {
     try {
@@ -413,10 +464,28 @@ function ShareDialog() {
     }
   };
   return (
-    <Dialog open={open} onClose={() => ui.set({ share: false })} title="Compartilhar quadro" size="md">
-      <p class="dialog__text">Quem tiver este link consegue ver e editar tudo, sem precisar de login. Mande só para quem vai cotar e decidir.</p>
+    <Dialog open={open} onClose={() => ui.set({ share: false })} title="Compartilhar" size="md">
+      <p class="dialog__text">Quem tiver o link consegue ver e editar o quadro inteiro, sem precisar de login. Mande só para quem vai cotar e decidir.</p>
+      {inBudget && (
+        <div class="share-what" role="radiogroup" aria-label="O que compartilhar">
+          <label class={`share-opt ${what === 'budget' ? 'is-on' : ''}`}>
+            <input type="radio" name="share-what" checked={what === 'budget'} onChange={() => setWhat('budget')} />
+            <span>
+              <strong>Este orçamento</strong>
+              <span class="muted">Abre direto em “{inBudget.name}”</span>
+            </span>
+          </label>
+          <label class={`share-opt ${what === 'board' ? 'is-on' : ''}`}>
+            <input type="radio" name="share-what" checked={what === 'board'} onChange={() => setWhat('board')} />
+            <span>
+              <strong>Quadro inteiro</strong>
+              <span class="muted">Abre na lista de orçamentos</span>
+            </span>
+          </label>
+        </div>
+      )}
       <div class="share-row">
-        <input id="share-url" class="input share-url" readOnly value={url} onFocus={(e) => e.currentTarget.select()} aria-label="Link do quadro" />
+        <input id="share-url" class="input share-url" readOnly value={url} onFocus={(e) => e.currentTarget.select()} aria-label="Link" />
         <button class="btn btn--primary" data-autofocus onClick={copy}>
           <Icon i={Copy} size={17} />
           Copiar link
@@ -434,8 +503,10 @@ function ShareDialog() {
 /* ---------- nome de quem está usando ---------- */
 function NameForm({ initial = '', onDone, cta }) {
   const d = useDerived();
+  const w = useWorkspace();
   const [name, setName] = useState(initial);
-  const known = d.knownNames.filter((n) => normalize(n) !== normalize(initial)).slice(0, 6);
+  const names = [...new Set([...d.knownNames, ...w.budgetList.flatMap((b) => [b.createdBy, b.updatedBy]), ...w.supplierList.map((s) => s.createdBy)].filter(Boolean))];
+  const known = names.filter((n) => normalize(n) !== normalize(initial)).slice(0, 6);
   const submit = (e) => {
     e.preventDefault();
     if (name.trim()) onDone(name.trim());
@@ -462,11 +533,11 @@ function NameForm({ initial = '', onDone, cta }) {
 
 function NameDialog({ open }) {
   const { setMe } = useBoard();
-  const d = useDerived();
+  const w = useWorkspace();
   return (
     <Dialog open={open} onClose={() => {}} dismissable={false} title="Como você se chama?" size="sm">
       <p class="dialog__text">
-        Assim as outras sabem quem cotou o quê{d.board?.title ? ` em ${d.board.title}` : ''}. O nome fica guardado neste aparelho.
+        Assim as outras sabem quem cotou o quê{w.board?.title ? ` em ${w.board.title}` : ''}. O nome fica guardado neste aparelho.
       </p>
       <NameForm cta="Entrar" onDone={(n) => setMe(n)} />
     </Dialog>

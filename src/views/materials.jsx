@@ -1,13 +1,14 @@
 // Aba "Materiais": a lista com as cotações de cada item, em lista ou em mapa (planilha).
 import { useMemo, useRef, useState, useEffect, useLayoutEffect } from 'preact/hooks';
-import { useBoard, useDerived, matchesSearch } from '../ctx.js';
+import { useBoard, useDerived, useWorkspace, matchesSearch } from '../ctx.js';
 import { useStore } from '../data/store.js';
 import { Icon, toast, useMedia, Segmented, Dialog } from '../ui/kit.jsx';
 import { money, cents, normalize, parseNumber, num, plural, pct, moneyInput } from '../lib/format.js';
 import { qtyLabel, unitShort, cleanUnit, UNIT_SUGGESTIONS } from '../lib/units.js';
 import { bestOption, qtyOf, toCents, STATUS_LABEL, overApproved } from '../lib/analysis.js';
 import { parseList, fromFree } from '../lib/paste.js';
-import { Search, Plus, ClipboardPaste, List, Grid3x3, Check, PackageCheck, StickyNote, X, Store, ArrowUpDown } from 'lucide';
+import { Search, Plus, ClipboardPaste, List, Grid3x3, Check, PackageCheck, StickyNote, X, Store, ArrowUpDown, FileUp, ListPlus, Lightbulb } from 'lucide';
+import { fileToText } from '../lib/import.js';
 
 const FILTERS = [
   ['all', 'Todos'],
@@ -53,6 +54,7 @@ export function MaterialsView() {
 
   return (
     <section class="view" aria-label="Materiais">
+      <HowItWorks />
       <div class="summary">
         <div class="summary__progress">
           <div class="meter" role="img" aria-label={`${d.readyCount} de ${d.counts.all} materiais com ${d.target} cotações ou mais`}>
@@ -144,7 +146,9 @@ export function MaterialsView() {
               )}
               <span role="columnheader">Cotações</span>
               <span role="columnheader" class="r">Menor preço</span>
-              <span role="columnheader">Comprar em</span>
+              <span role="columnheader" title="Loja onde o material vai ser comprado. Quem decide a compra escolhe no material ou na aba Onde comprar.">
+                Loja escolhida
+              </span>
             </div>
             {rows.map((it) => (
               <ItemRow key={it.id} it={it} d={d} flash={!!flash[it.id]} openItem={openItem} />
@@ -155,6 +159,44 @@ export function MaterialsView() {
         </div>
       )}
     </section>
+  );
+}
+
+function HowItWorks() {
+  const [hidden, setHidden] = useState(() => {
+    try {
+      return localStorage.getItem('orc:howto') === '1';
+    } catch {
+      return false;
+    }
+  });
+  if (hidden) return null;
+  const hide = () => {
+    setHidden(true);
+    try {
+      localStorage.setItem('orc:howto', '1');
+    } catch {
+      /* ignore */
+    }
+  };
+  return (
+    <aside class="howto" aria-label="Como funciona">
+      <Icon i={Lightbulb} size={18} />
+      <ol class="howto__steps">
+        <li>
+          <strong>Lista:</strong> quem pede cola os materiais com quantidade e valor aprovado.
+        </li>
+        <li>
+          <strong>Cotações:</strong> quem cota registra o preço de cada loja (2 por material).
+        </li>
+        <li>
+          <strong>Loja escolhida:</strong> quem decide marca onde comprar cada material, ou usa a sugestão da aba Onde comprar.
+        </li>
+      </ol>
+      <button class="icon-btn icon-btn--sm" aria-label="Esconder dica" title="Esconder" onClick={hide}>
+        <Icon i={X} size={15} />
+      </button>
+    </aside>
   );
 }
 
@@ -270,7 +312,13 @@ function ItemRow({ it, d, flash, openItem }) {
             </span>
           </span>
         ) : (
-          <span class="muted">—</span>
+          status === 'none' ? (
+            <span class="muted">—</span>
+          ) : (
+            <span class="decision--none">
+              <span class="sm-only">Loja </span>a definir
+            </span>
+          )
         )}
       </div>
     </div>
@@ -346,6 +394,8 @@ export function QuickAdd({ autoFocus = false }) {
 
 function EmptyMaterials() {
   const { ui } = useBoard();
+  const d = useDerived();
+  const w = useWorkspace();
   return (
     <section class="view">
       <div class="empty">
@@ -356,12 +406,18 @@ function EmptyMaterials() {
           <span class="marker empty__mark">R$ 32,90</span>
         </div>
         <h2 class="empty__title">Comece pela lista de materiais</h2>
-        <p class="empty__text">Cole a lista inteira de uma vez, direto do Excel, do Word ou do WhatsApp, com um material por linha. Depois é só registrar os preços de cada loja.</p>
+        <p class="empty__text">Cole a lista inteira de uma vez, direto do Excel, do Word ou do WhatsApp, ou importe o arquivo da planilha. O app separa quantidade, unidade e valor aprovado.</p>
         <div class="empty__actions">
           <button class="btn btn--primary btn--lg" onClick={() => ui.set({ paste: true })}>
             <Icon i={ClipboardPaste} />
-            Colar lista
+            Colar ou importar lista
           </button>
+          {w.materialList.length > 0 && d.budget && (
+            <button class="btn btn--lg" onClick={() => ui.set({ addToBudget: { mode: 'pick', budgetId: d.budget.id } })}>
+              <Icon i={ListPlus} />
+              Da lista geral
+            </button>
+          )}
         </div>
         <div class="empty__or">ou adicione um por um</div>
         <div class="sheet empty__quick">
@@ -626,6 +682,24 @@ export function PasteDialog() {
   const [rows, setRows] = useState([]);
   const [per, setPer] = useState('total');
   const [busy, setBusy] = useState(false);
+  const [fileName, setFileName] = useState('');
+  const fileRef = useRef(null);
+  const importFile = async (file) => {
+    if (!file) return;
+    try {
+      const text = await fileToText(file);
+      setFileName(file.name);
+      onText(text);
+      if (!text.trim()) toast('A planilha parece vazia.', { tone: 'bad' });
+    } catch (err) {
+      toast(
+        err?.code === 'xls'
+          ? 'Esse arquivo é do Excel antigo (.xls). Abra no Excel e salve como .xlsx, ou copie e cole as linhas aqui.'
+          : 'Não deu para ler esse arquivo. Use .xlsx ou .csv, ou copie e cole as linhas aqui.',
+        { tone: 'bad', duration: 8000 },
+      );
+    }
+  };
   const existing = useMemo(() => new Set(d.itemList.map((i) => normalize(i.name))), [d.itemList]);
 
   useEffect(() => {
@@ -633,6 +707,7 @@ export function PasteDialog() {
       setText('');
       setRows([]);
       setBusy(false);
+      setFileName('');
     }
   }, [open]);
 
@@ -649,7 +724,7 @@ export function PasteDialog() {
     if (!chosen.length) return;
     setBusy(true);
     await session.actions.addItems(
-      chosen.map((r) => ({ name: r.name, qty: r.qty ?? 1, unit: r.unit, spec: r.spec, approved: r.approved ?? null, approvedPer: perOf(r) })),
+      chosen.map((r) => ({ name: r.name, qty: r.qty ?? 1, unit: r.unit, spec: r.spec, category: r.category || '', approved: r.approved ?? null, approvedPer: perOf(r) })),
     );
     toast(`${plural(chosen.length, 'material adicionado', 'materiais adicionados')}`);
     close();
@@ -660,7 +735,7 @@ export function PasteDialog() {
     <Dialog
       open={open}
       onClose={close}
-      title="Colar lista de materiais"
+      title={d.budget ? `Colar lista em ${d.budget.name}` : 'Colar lista de materiais'}
       size="lg"
       actions={
         <>
@@ -674,8 +749,25 @@ export function PasteDialog() {
       }
     >
       <p class="dialog__text">
-        Um material por linha. O app separa sozinho a quantidade, a unidade e o valor aprovado: “10 sacos de cimento - R$ 350,00”, “Fita isolante - 5”, ou colunas copiadas do Excel.
+        Copie as linhas da planilha (com o cabeçalho, se tiver) e cole aqui, ou importe o arquivo. Também vale lista do WhatsApp, um material por linha: “10 sacos de cimento - R$ 350,00”.
       </p>
+      <div class="paste__file">
+        <button type="button" class="btn btn--sm" onClick={() => fileRef.current?.click()}>
+          <Icon i={FileUp} size={16} />
+          Importar arquivo (.xlsx ou .csv)
+        </button>
+        {fileName && <span class="muted">{fileName}</span>}
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".xlsx,.csv,.txt,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+          hidden
+          onChange={(e) => {
+            importFile(e.currentTarget.files?.[0]);
+            e.currentTarget.value = '';
+          }}
+        />
+      </div>
       <textarea
         class="input paste__area"
         data-autofocus

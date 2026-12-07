@@ -1,0 +1,473 @@
+// Aba "Orçamentos": lista dos orçamentos com nome, situação e resumo; e a tela de um orçamento.
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useBoard, useDerived, useWorkspace, budgetActivity } from '../ctx.js';
+import { useStore } from '../data/store.js';
+import { Icon, Dialog, Menu, toast, confirmAction, autoGrow } from '../ui/kit.jsx';
+import { cents, plural, relTime, dateStr, normalize } from '../lib/format.js';
+import { budgetSummary } from '../lib/analysis.js';
+import { exportExcel } from '../lib/export-lazy.js';
+import { tabHref, budgetHref } from '../routes.js';
+import { MaterialsView } from './materials.jsx';
+import { WhereView } from './where.jsx';
+import { Plus, Search, X, ArrowLeft, Ellipsis, ClipboardPaste, FileSpreadsheet, Copy, Trash2, FolderOpen, LoaderCircle, ShieldAlert, ListPlus } from 'lucide';
+
+export const STATUS = {
+  open: 'Em andamento',
+  done: 'Concluído',
+  archived: 'Arquivado',
+};
+const FILTERS = [
+  ['open', 'Em andamento'],
+  ['done', 'Concluídos'],
+  ['archived', 'Arquivados'],
+  ['all', 'Todos'],
+];
+
+export function BudgetsView() {
+  const { ui, boardId } = useBoard();
+  const w = useWorkspace();
+  const [filter, setFilter] = useState('open');
+  const [query, setQuery] = useState('');
+  const counts = useMemo(() => {
+    const c = { open: 0, done: 0, archived: 0, all: w.budgetList.length };
+    for (const b of w.budgetList) c[b.status || 'open'] = (c[b.status || 'open'] || 0) + 1;
+    return c;
+  }, [w.budgetList]);
+  useEffect(() => {
+    if (filter === 'open' && !counts.open && counts.all) setFilter('all');
+  }, [counts.open, counts.all]);
+  const q = normalize(query);
+  const list = w.budgetList.filter((b) => (filter === 'all' || (b.status || 'open') === filter) && (!q || normalize(`${b.name} ${b.createdBy || ''}`).includes(q)));
+
+  if (!w.loaded.budgets) {
+    return (
+      <div class="center-block" role="status">
+        <Icon i={LoaderCircle} size={24} class="spin" />
+      </div>
+    );
+  }
+
+  if (!w.budgetList.length) {
+    return (
+      <section class="view">
+        <div class="empty">
+          <div class="empty__art" aria-hidden="true">
+            <span class="empty__line" />
+            <span class="empty__line empty__line--short" />
+            <span class="empty__line" />
+            <span class="marker empty__mark">R$ 32,90</span>
+          </div>
+          <h2 class="empty__title">Crie o primeiro orçamento</h2>
+          <p class="empty__text">
+            Cada orçamento tem um nome (ex.: “Orçamento Priscila, reforma da cozinha”), a lista de materiais e as cotações. Tudo fica guardado aqui, para consultar quando precisar.
+          </p>
+          <div class="empty__actions">
+            <button class="btn btn--primary btn--lg" onClick={() => ui.set({ newBudget: { mode: 'new' } })}>
+              <Icon i={Plus} />
+              Novo orçamento
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section class="view" aria-label="Orçamentos">
+      <div class="view__head">
+        <div>
+          <h2 class="h2">Orçamentos</h2>
+          <p class="view__lede">Cada orçamento tem a própria lista de materiais, as cotações e o plano de compra.</p>
+        </div>
+        <button class="btn btn--primary" onClick={() => ui.set({ newBudget: { mode: 'new' } })}>
+          <Icon i={Plus} />
+          Novo orçamento
+        </button>
+      </div>
+      <div class="toolbar">
+        <label class="search">
+          <Icon i={Search} size={17} />
+          <input type="search" placeholder="Buscar orçamento" value={query} onInput={(e) => setQuery(e.currentTarget.value)} aria-label="Buscar orçamento" />
+          {query && (
+            <button class="icon-btn icon-btn--sm" aria-label="Limpar busca" onClick={() => setQuery('')}>
+              <Icon i={X} size={15} />
+            </button>
+          )}
+        </label>
+        <div class="filters" role="group" aria-label="Filtrar por situação">
+          {FILTERS.map(([k, label]) =>
+            k !== 'all' && !counts[k] ? null : (
+              <button key={k} class={`fchip ${filter === k ? 'is-on' : ''}`} aria-pressed={filter === k} onClick={() => setFilter(k)}>
+                {k !== 'all' && <span class={`dot bs-${k}`} />}
+                {label}
+                <span class="fchip__n">{counts[k]}</span>
+              </button>
+            ),
+          )}
+        </div>
+      </div>
+      <div class="blist">
+        {list.map((b) => (
+          <BudgetCard key={b.id} b={b} href={budgetHref(boardId, b.id)} />
+        ))}
+        {!list.length && <p class="tbl__empty">Nenhum orçamento com esse filtro.</p>}
+      </div>
+    </section>
+  );
+}
+
+function BudgetCard({ b, href }) {
+  const s = b.summary;
+  const status = b.status || 'open';
+  const progress = s?.items ? s.ready / s.items : 0;
+  return (
+    <a class={`bcard bs-${status}`} href={href}>
+      <div class="bcard__top">
+        <h3 class="bcard__name">{b.name}</h3>
+        <span class={`bstatus bstatus--${status}`}>{STATUS[status]}</span>
+      </div>
+      {s ? (
+        s.items ? (
+          <>
+            <p class="bcard__line">
+              {plural(s.items, 'material', 'materiais')}, {s.ready} com 2 cotações ou mais, {s.decided} com loja escolhida
+              {s.bought ? `, ${s.bought} comprados` : ''}
+            </p>
+            <div class="bcard__meter" aria-hidden="true">
+              <span style={{ width: `${Math.round(progress * 100)}%` }} />
+            </div>
+            <div class="bcard__nums">
+              {s.plan > 0 ? (
+                <span>
+                  Plano <strong class="num">{cents(s.plan)}</strong>
+                </span>
+              ) : s.best > 0 ? (
+                <span>
+                  Menores preços <strong class="num">{cents(s.best)}</strong>
+                </span>
+              ) : null}
+              {s.approved > 0 && (
+                <span>
+                  Aprovado <strong class="num">{cents(s.approved)}</strong>
+                </span>
+              )}
+              {s.auth > 0 && (
+                <span class="bcard__auth">
+                  <Icon i={ShieldAlert} size={14} />
+                  {s.auth} para autorizar
+                </span>
+              )}
+            </div>
+          </>
+        ) : (
+          <p class="bcard__line muted">Ainda sem materiais</p>
+        )
+      ) : (
+        <p class="bcard__line muted">Abra para ver o resumo</p>
+      )}
+      <p class="bcard__meta">
+        Criado por {b.createdBy || 'alguém'}
+        {b.createdAt ? ` em ${dateStr(b.createdAt)}` : ''}
+        {budgetActivity(b) > (b.createdAt || 0) + 60000 ? `; atualizado ${relTime(budgetActivity(b))}` : ''}
+      </p>
+    </a>
+  );
+}
+
+/* ---------------- tela de um orçamento ---------------- */
+
+export function BudgetScreen({ budgetId, sub }) {
+  const { session, boardId } = useBoard();
+  const w = useWorkspace();
+  const budget = w.budgets[budgetId];
+  const state = useStore(session.store, (s) => (s.budgetId === budgetId ? s.budgetState : 'loading'));
+  useBudgetSummary(budgetId);
+
+  if (!w.loaded.budgets) {
+    return (
+      <div class="center-block" role="status">
+        <Icon i={LoaderCircle} size={24} class="spin" />
+      </div>
+    );
+  }
+  if (!budget) {
+    return (
+      <div class="empty">
+        <div class="empty__icon">
+          <Icon i={FolderOpen} size={28} />
+        </div>
+        <h2 class="empty__title">Este orçamento não existe mais</h2>
+        <p class="empty__text">Ele pode ter sido excluído ou o link está incompleto.</p>
+        <div class="empty__actions">
+          <a class="btn btn--primary" href={tabHref(boardId, 'orcamentos')}>
+            Ver todos os orçamentos
+          </a>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <>
+      <BudgetHeader budget={budget} sub={sub} />
+      {state !== 'ready' ? (
+        <div class="center-block" role="status">
+          <Icon i={LoaderCircle} size={24} class="spin" />
+        </div>
+      ) : sub === 'where' ? (
+        <WhereView />
+      ) : (
+        <MaterialsView />
+      )}
+    </>
+  );
+}
+
+function BudgetHeader({ budget, sub }) {
+  const { session, ui, boardId } = useBoard();
+  const d = useDerived();
+  const a = session.actions;
+  const status = budget.status || 'open';
+  const exportNow = async () => {
+    try {
+      await exportExcel(d, `${d.board?.title || 'Orçamentos'} - ${budget.name}`);
+    } catch (err) {
+      console.error(err);
+      toast('Não deu para gerar o Excel. Tente de novo.', { tone: 'bad' });
+    }
+  };
+  const remove = async () => {
+    const ok = await confirmAction({
+      title: `Excluir “${budget.name}”?`,
+      message: 'Os materiais, as cotações e o plano deste orçamento serão apagados. A lista geral de materiais e os fornecedores continuam.',
+      confirm: 'Excluir orçamento',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      const undo = await a.deleteBudget(budget.id);
+      location.hash = tabHref(boardId, 'orcamentos');
+      toast(`Orçamento excluído (${budget.name})`, { action: { label: 'Desfazer', fn: undo }, duration: 9000 });
+    } catch (err) {
+      console.error(err);
+      toast('Não deu para excluir o orçamento. Tente de novo.', { tone: 'bad' });
+    }
+  };
+  return (
+    <div class="bhead">
+      <a class="bhead__back" href={tabHref(boardId, 'orcamentos')}>
+        <Icon i={ArrowLeft} size={16} />
+        Todos os orçamentos
+      </a>
+      <div class="bhead__row">
+        <TitleField value={budget.name} onSave={(v) => a.updateBudget(budget.id, { name: v })} />
+        <div class="bhead__tools">
+          <label class={`status-select bs-${status}`}>
+            <span class={`dot bs-${status}`} />
+            <select class="select select--sm" value={status} onChange={(e) => a.updateBudget(budget.id, { status: e.currentTarget.value })} aria-label="Situação do orçamento">
+              {Object.entries(STATUS).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Menu
+            label="Opções do orçamento"
+            icon={Ellipsis}
+            buttonClass="icon-btn icon-btn--bordered"
+            items={[
+              { label: 'Colar lista de materiais', icon: ClipboardPaste, onClick: () => ui.set({ paste: true }) },
+              { label: 'Adicionar da lista geral', icon: ListPlus, onClick: () => ui.set({ addToBudget: { mode: 'pick', budgetId: budget.id } }) },
+              { label: 'Exportar este orçamento (Excel)', icon: FileSpreadsheet, onClick: exportNow },
+              { label: 'Duplicar (só os materiais)', icon: Copy, onClick: () => ui.set({ newBudget: { mode: 'duplicate', fromId: budget.id } }) },
+              '-',
+              { label: 'Excluir orçamento', icon: Trash2, danger: true, onClick: remove },
+            ]}
+          />
+        </div>
+      </div>
+      <p class="bhead__meta">
+        Criado por {budget.createdBy || 'alguém'}
+        {budget.createdAt ? ` em ${dateStr(budget.createdAt)}` : ''}
+      </p>
+      <nav class="subtabs" aria-label="Partes do orçamento">
+        <a class={`subtab ${sub !== 'where' ? 'is-on' : ''}`} href={budgetHref(boardId, budget.id)} aria-current={sub !== 'where' ? 'page' : undefined}>
+          Materiais e cotações
+          {d.itemList.length > 0 && <span class="tab__n">{d.itemList.length}</span>}
+        </a>
+        <a class={`subtab ${sub === 'where' ? 'is-on' : ''}`} href={budgetHref(boardId, budget.id, 'where')} aria-current={sub === 'where' ? 'page' : undefined}>
+          Onde comprar
+          {d.counts.auth > 0 && <span class="tab__n tab__n--bad">{d.counts.auth}</span>}
+        </a>
+      </nav>
+    </div>
+  );
+}
+
+/** Nome do orçamento: quebra linha quando é comprido e salva ao sair (Enter confirma, Esc desfaz). */
+function TitleField({ value, onSave }) {
+  const [draft, setDraft] = useState(value);
+  const focused = useRef(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!focused.current) setDraft(value);
+  }, [value]);
+  useEffect(() => {
+    if (ref.current) autoGrow(ref.current);
+  }, [draft]);
+  useEffect(() => {
+    const on = () => ref.current && autoGrow(ref.current);
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      class="input input--budget"
+      value={draft}
+      maxLength={160}
+      aria-label="Nome do orçamento"
+      title="Clique para renomear"
+      onFocus={() => {
+        focused.current = true;
+      }}
+      onInput={(e) => setDraft(e.currentTarget.value.replace(/\n/g, ' '))}
+      onBlur={() => {
+        focused.current = false;
+        const v = draft.trim();
+        if (!v) setDraft(value);
+        else if (v !== value) onSave(v);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.currentTarget.blur();
+        }
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          setDraft(value);
+          focused.current = false;
+          setTimeout(() => ref.current?.blur());
+        }
+      }}
+    />
+  );
+}
+
+/** Mantém o resumo do orçamento (para a lista) atualizado enquanto alguém o vê. */
+function useBudgetSummary(budgetId) {
+  const { session } = useBoard();
+  const d = useDerived();
+  const state = useStore(session.store, (s) => (s.budgetId === budgetId ? s.budgetState : 'idle'));
+  const pending = useRef(null);
+  const flush = () => {
+    const p = pending.current;
+    pending.current = null;
+    if (p) session.actions.writeSummary(p.budgetId, p.summary);
+  };
+  useEffect(() => {
+    if (state !== 'ready' || !d.budget || d.budget.id !== budgetId) return undefined;
+    const summary = budgetSummary({ items: d.itemList, quotes: d.quoteList, suppliers: d.suppliers, tolerancePct: d.tolerance, target: d.target, index: d.index });
+    if (!summary.activityAt) summary.activityAt = d.budget.createdAt || 0;
+    const prev = d.budget.summary || {};
+    if (Object.keys(summary).every((k) => prev[k] === summary[k])) {
+      pending.current = null;
+      return undefined;
+    }
+    pending.current = { budgetId, summary };
+    const t = setTimeout(flush, 1500);
+    return () => clearTimeout(t);
+  }, [state, d]);
+  // ao sair do orçamento, grava o que ficou pendente
+  useEffect(() => flush, [budgetId]);
+}
+
+/* ---------------- novo orçamento / duplicar / a partir da lista geral ---------------- */
+
+/** Dá uma chave nova a cada pedido de abertura (o estado do formulário começa limpo, sem esperar efeito). */
+export function useRequestKey(req) {
+  const last = useRef(null);
+  const n = useRef(0);
+  if (req !== last.current) {
+    last.current = req;
+    n.current++;
+  }
+  return n.current;
+}
+
+export function NewBudgetDialog() {
+  const { ui } = useBoard();
+  const req = useStore(ui, (s) => s.newBudget);
+  const key = useRequestKey(req);
+  return req ? <NewBudgetForm key={key} req={req} /> : null;
+}
+
+function NewBudgetForm({ req }) {
+  const { session, ui, boardId } = useBoard();
+  const w = useWorkspace();
+  const from = req.fromId ? w.budgets[req.fromId] : null;
+  const [name, setName] = useState(() => (req.mode === 'duplicate' && from ? `Cópia de ${from.name}` : ''));
+  const [thenPaste, setThenPaste] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const close = () => ui.set({ newBudget: null });
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!name.trim() || busy) return;
+    setBusy(true);
+    let id;
+    try {
+      if (req.mode === 'duplicate') id = await session.actions.duplicateBudget(req.fromId, name.trim());
+      else if (req.mode === 'materials') {
+        const mats = req.materialIds.map((mid) => w.materials[mid]).filter(Boolean);
+        id = session.actions.createBudget({
+          name: name.trim(),
+          items: mats.map((m) => ({ name: m.name, unit: m.unit || 'un', category: m.category || '', qty: m.lastQty || 1 })),
+        });
+      } else id = session.actions.createBudget({ name: name.trim() });
+    } catch (err) {
+      console.error(err);
+      toast('Não deu para criar o orçamento. Tente de novo.', { tone: 'bad' });
+      setBusy(false);
+      return;
+    }
+    close();
+    location.hash = budgetHref(boardId, id);
+    if (req.mode === 'new' && thenPaste) setTimeout(() => ui.set({ paste: true }), 250);
+    toast(req.mode === 'duplicate' ? 'Orçamento duplicado' : 'Orçamento criado');
+  };
+  const title = req?.mode === 'duplicate' ? 'Duplicar orçamento' : req?.mode === 'materials' ? 'Novo orçamento com materiais da lista geral' : 'Novo orçamento';
+  return (
+    <Dialog
+      open
+      onClose={close}
+      title={title}
+      size="sm"
+      actions={
+        <>
+          <button class="btn" onClick={close}>
+            Cancelar
+          </button>
+          <button class="btn btn--primary" disabled={!name.trim() || busy} onClick={submit}>
+            {busy ? 'Criando…' : req?.mode === 'duplicate' ? 'Duplicar' : 'Criar orçamento'}
+          </button>
+        </>
+      }
+    >
+      <form onSubmit={submit}>
+        {req?.mode === 'duplicate' && from && <p class="dialog__text">A cópia leva os materiais de “{from.name}”, com quantidades e valores aprovados. Cotações e escolhas de loja ficam de fora.</p>}
+        {req?.mode === 'materials' && <p class="dialog__text">Vai entrar com {plural(req.materialIds.length, 'material', 'materiais')} da lista geral. Depois é só ajustar as quantidades.</p>}
+        <label class="field">
+          <span class="field__label">Nome do orçamento</span>
+          <input class="input" data-autofocus value={name} maxLength={160} placeholder="Ex.: Orçamento Priscila, reforma da cozinha" onInput={(e) => setName(e.currentTarget.value)} />
+        </label>
+        {req?.mode === 'new' && (
+          <label class="check-line">
+            <input type="checkbox" checked={thenPaste} onChange={(e) => setThenPaste(e.currentTarget.checked)} />
+            Colar a lista de materiais em seguida
+          </label>
+        )}
+      </form>
+    </Dialog>
+  );
+}

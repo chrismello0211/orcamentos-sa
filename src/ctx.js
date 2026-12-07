@@ -10,7 +10,14 @@ export const useBoard = () => useContext(BoardCtx);
 /** Dados derivados do quadro (listas ordenadas, índice de cotações, situação). */
 export function useDerived() {
   const { session } = useBoard();
-  const { items, suppliers, quotes, board } = useStore(session.store, (s) => ({ items: s.items, suppliers: s.suppliers, quotes: s.quotes, board: s.board }));
+  const { items, suppliers, quotes, board, budget, materials } = useStore(session.store, (s) => ({
+    items: s.items,
+    suppliers: s.suppliers,
+    quotes: s.quotes,
+    board: s.board,
+    budget: s.budgetId ? s.budgets[s.budgetId] || null : null,
+    materials: s.materials,
+  }));
   return useMemo(() => {
     const itemList = Object.values(items).sort((a, b) => (a.order || 0) - (b.order || 0) || String(a.id).localeCompare(String(b.id)));
     const quoteList = Object.values(quotes);
@@ -59,6 +66,8 @@ export function useDerived() {
       suppliers,
       quotes,
       board,
+      budget,
+      materials,
       itemList,
       quoteList,
       supplierList,
@@ -77,7 +86,29 @@ export function useDerived() {
       approvedSum,
       approvedCount,
     };
-  }, [items, suppliers, quotes, board]);
+  }, [items, suppliers, quotes, board, budget, materials]);
+}
+
+/** Atividade mais recente de um orçamento (para ordenar a lista). */
+export const budgetActivity = (b) => Math.max(b?.summary?.activityAt || 0, b?.updatedAt || 0, b?.createdAt || 0);
+
+/** Dados do quadro inteiro: orçamentos, lista geral de materiais e fornecedores. */
+export function useWorkspace() {
+  const { session } = useBoard();
+  const { budgets, materials, suppliers, board, loaded } = useStore(session.store, (s) => ({
+    budgets: s.budgets,
+    materials: s.materials,
+    suppliers: s.suppliers,
+    board: s.board,
+    loaded: s.loaded,
+  }));
+  return useMemo(() => {
+    const budgetList = Object.values(budgets).sort((a, b) => budgetActivity(b) - budgetActivity(a));
+    const materialList = Object.values(materials).sort((a, b) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
+    const supplierList = Object.values(suppliers).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+    const openCount = budgetList.filter((b) => (b.status || 'open') === 'open').length;
+    return { budgets, budgetList, openCount, materials, materialList, suppliers, supplierList, board, loaded };
+  }, [budgets, materials, suppliers, board, loaded]);
 }
 
 export function matchesSearch(item, q, suppliers, index) {

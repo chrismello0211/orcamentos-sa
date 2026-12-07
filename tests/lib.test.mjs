@@ -219,3 +219,30 @@ test('parseList skips header rows with value columns', () => {
   const r = parseList('Material\tQtd\tUnidade\tValor aprovado\nCimento\t10\tsacos\tR$ 330,00');
   assert.deepEqual(r.map((x) => [x.name, x.qty, x.approved]), [['Cimento', 10, 330]]);
 });
+
+import { csvToTsv } from '../src/lib/paste.js';
+
+test('parseList uses header names (Excel with unit and total values)', () => {
+  const r = parseList('Item\tDescrição\tUnidade\tQuantidade\tValor unitário\tValor total\n1\tCimento CP-II 50kg\tsc\t10\t35,00\t350,00\n2\tAreia média\tm³\t3\t120,00\t360,00\n\t\t\t\tTotal\t710,00');
+  assert.deepEqual(r.map((x) => [x.name, x.qty, x.unit, x.approved, x.approvedPer]), [
+    ['Cimento CP-II 50kg', 10, 'saco', 350, 'total'],
+    ['Areia média', 3, 'm³', 360, 'total'],
+  ]);
+});
+
+test('parseList with "valor aprovado unitário" header and CSV', () => {
+  const tsv = csvToTsv('Material;Qtd;Un;Valor aprovado unitário;Obs\n"Tinta acrílica 18L, branca";3;lata;260,00;Suvinil\nFita crepe;6;un;7,50;');
+  const r = parseList(tsv);
+  assert.deepEqual(r.map((x) => [x.name, x.qty, x.unit, x.approved, x.approvedPer, x.spec]), [
+    ['Tinta acrílica 18L, branca', 3, 'lata', 260, 'unit', 'Suvinil'],
+    ['Fita crepe', 6, 'un', 7.5, 'unit', ''],
+  ]);
+});
+
+test('parseList free text with dotted leaders and totals', () => {
+  const r = parseList('Cimento ........ 10 sc\nAreia .......... 3 m³\nTOTAL: R$ 710,00');
+  assert.deepEqual(r.map((x) => [x.name, x.qty, x.unit]), [
+    ['Cimento', 10, 'saco'],
+    ['Areia', 3, 'm³'],
+  ]);
+});

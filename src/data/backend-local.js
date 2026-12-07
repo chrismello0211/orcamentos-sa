@@ -4,6 +4,7 @@
 
 const KEY = 'orc-local-db-v1';
 const NOW = { __now: true };
+const DEL = { __del: true };
 
 function load() {
   try {
@@ -20,8 +21,38 @@ export function localBackend() {
   let counter = 0;
 
   const resolveNow = (data) => {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return data;
     const out = {};
-    for (const [k, v] of Object.entries(data)) out[k] = v && v.__now ? Date.now() : v;
+    for (const [k, v] of Object.entries(data)) {
+      if (v && v.__now) out[k] = Date.now();
+      else if (v && v.__del) continue;
+      else out[k] = resolveNow(v);
+    }
+    return out;
+  };
+  const deepMerge = (a, b) => {
+    const out = { ...(a || {}) };
+    for (const [k, v] of Object.entries(b)) {
+      if (v && v.__del) delete out[k];
+      else if (v && typeof v === 'object' && !Array.isArray(v) && !v.__now && out[k] && typeof out[k] === 'object') out[k] = deepMerge(out[k], v);
+      else out[k] = v && v.__now ? Date.now() : resolveNow(v);
+    }
+    return out;
+  };
+  // update com caminhos "a.b.c" (igual ao Firestore)
+  const applyUpdate = (doc, patch) => {
+    const out = JSON.parse(JSON.stringify(doc));
+    for (const [path, v] of Object.entries(patch)) {
+      const keys = path.split('.');
+      let cur = out;
+      for (let i = 0; i < keys.length - 1; i++) {
+        if (!cur[keys[i]] || typeof cur[keys[i]] !== 'object') cur[keys[i]] = {};
+        cur = cur[keys[i]];
+      }
+      const last = keys[keys.length - 1];
+      if (v && v.__del) delete cur[last];
+      else cur[last] = v && v.__now ? Date.now() : resolveNow(v);
+    }
     return out;
   };
 
@@ -50,9 +81,9 @@ export function localBackend() {
       delete db[op.path];
     } else if (op.op === 'update') {
       if (!db[op.path]) throw Object.assign(new Error('not-found'), { code: 'not-found' });
-      db[op.path] = { ...db[op.path], ...resolveNow(op.data) };
+      db[op.path] = applyUpdate(db[op.path], op.data);
     } else {
-      db[op.path] = op.merge ? { ...(db[op.path] || {}), ...resolveNow(op.data) } : resolveNow(op.data);
+      db[op.path] = op.merge ? deepMerge(db[op.path], op.data) : resolveNow(op.data);
     }
     changed.push(op.path);
   };
@@ -75,6 +106,13 @@ export function localBackend() {
     ready: Promise.resolve({ uid: 'local' }),
     newId: () => `${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 10)}`.slice(0, 20).padEnd(20, 'x'),
     now: () => NOW,
+    delField: () => DEL,
+    async getColl(path) {
+      const prefix = `${path}/`;
+      return Object.keys(db)
+        .filter((p) => p.startsWith(prefix) && !p.slice(prefix.length).includes('/'))
+        .map((p) => ({ id: p.slice(prefix.length), data: JSON.parse(JSON.stringify(db[p])) }));
+    },
     watchDoc(path, onData) {
       const emit = () => onData({ exists: !!db[path], data: db[path] ? { ...db[path] } : null, fromCache: false, pending: false });
       const l = { fire: (changed) => changed.includes(path) && emit() };

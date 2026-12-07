@@ -1,21 +1,25 @@
 # Orçamentos SA
 
-App web para cotar materiais em equipe: a lista de materiais com o valor aprovado de cada item, os preços de cada loja, o catálogo de fornecedores e a conta de **onde vale a pena comprar**, com frete, frete grátis, pedido mínimo e desconto à vista. Tudo sincroniza em tempo real entre quem está com o link aberto.
+App web para cotar materiais em equipe. Cada **orçamento** tem um nome (ex.: "Orçamento Priscila, reforma da cozinha"), a lista de materiais com o valor aprovado de cada item, os preços de cada loja e a conta de **onde vale a pena comprar**, com frete, frete grátis, pedido mínimo e desconto à vista. A **lista geral** junta todos os materiais que já passaram por algum orçamento, com o último preço de cada loja, e o **catálogo de fornecedores** vale para todos. Tudo sincroniza em tempo real entre quem está com o link aberto.
 
 - **Site:** https://chrismello0211.github.io/orcamentos-sa/
 - **Banco de dados:** Firebase, projeto `orcamentos-sa` (Firestore em São Paulo, login anônimo)
 
 ## Como funciona o acesso
 
-Cada quadro tem um endereço próprio, `.../orcamentos-sa/#/<id-secreto>`. Quem tem o link vê e edita, sem cadastro. O id é longo e aleatório, e as regras do Firestore (`firestore.rules`) não deixam listar quadros, então sem o link não há como chegar aos dados. Na primeira visita, cada pessoa informa o nome, que fica guardado no aparelho e aparece em "quem cotou o quê".
+Cada quadro tem um endereço próprio, `.../orcamentos-sa/#/<id-secreto>`, e cada orçamento dentro dele também (`#/<id-secreto>/o/<orçamento>`), para mandar o link que já abre direto nele. Quem tem o link vê e edita, sem cadastro. O id é longo e aleatório, e as regras do Firestore (`firestore.rules`) não deixam listar quadros, então sem o link não há como chegar aos dados. Na primeira visita, cada pessoa informa o nome, que fica guardado no aparelho e aparece em "quem cotou o quê".
 
 ## O que tem no app
 
-- **Materiais:** lista com as cotações de cada item. O menor preço aparece marcado com marca-texto. Dá para colar uma lista inteira do Excel, Word ou WhatsApp, inclusive com o valor aprovado. No modo **Mapa**, a tela vira uma planilha com uma coluna por loja.
-- **Valor aprovado:** cada material pode ter um valor aprovado (total do item ou por unidade). Cada preço aparece como dentro do aprovado, dentro da tolerância (padrão +10%, ajustável) ou "precisa de autorização". O plano lista o que precisa ser autorizado e copia o pedido pronto.
-- **Catálogo de fornecedores:** logotipo (enviado, colado ou o ícone do site), telefone/WhatsApp, e-mail, endereço com mapa, prazo de entrega, antecedência mínima para pedir, forma de pagamento, se atende grandes quantidades, frete, pedido mínimo e desconto à vista.
-- **Onde comprar:** testa as combinações de lojas e mostra a mais barata com tudo incluído, além de quanto custa comprar em 1, 2, 3… lojas. Evita preços acima do limite aprovado quando há opção dentro dele. Um botão aplica a sugestão no **plano de compra**, que pode ser ajustado item por item, exportado para Excel (mapa de cotação, plano, cotações e catálogo com logotipos) ou impresso.
-- Mostra quem está com o quadro aberto, funciona offline (envia ao reconectar) e permite desfazer exclusões.
+- **Orçamentos:** a lista de orçamentos com busca e situação (em andamento, concluído, arquivado), cada um com um resumo: quantos materiais, quantos já têm 2 cotações, quantos têm loja escolhida, total do plano, total aprovado e o que precisa de autorização. Dá para renomear, duplicar (só os materiais) e excluir com desfazer.
+- **Dentro de um orçamento:**
+  - **Materiais e cotações:** o menor preço aparece marcado com marca-texto. A lista pode ser colada do Excel (com cabeçalho), Word ou WhatsApp, ou importada de um arquivo .xlsx/.csv, já com quantidade, unidade e valor aprovado. No modo **Mapa**, a tela vira uma planilha com uma coluna por loja. A coluna **Loja escolhida** mostra onde cada material vai ser comprado: quem decide marca no painel do material ou aplica a sugestão de Onde comprar.
+  - **Valor aprovado:** total do item ou por unidade. Cada preço aparece como dentro do aprovado, dentro da tolerância (padrão +10%, ajustável) ou "precisa de autorização". O plano lista o que precisa ser autorizado e copia o pedido pronto.
+  - **Onde comprar:** testa as combinações de lojas e mostra a mais barata com tudo incluído, além de quanto custa comprar em 1, 2, 3… lojas. Evita preços acima do limite aprovado quando há opção dentro dele. Um botão aplica a sugestão no **plano de compra**, que pode ser ajustado item por item, exportado para Excel ou impresso.
+- **Lista geral:** todos os materiais, com o último aprovado, o menor preço recente e em quais orçamentos apareceram. Marque itens para criar um orçamento novo ou incluí-los num existente.
+- **Fornecedores:** logotipo (enviado, colado ou o ícone do site), dimensão / setor (com filtro), telefone/WhatsApp, e-mail, endereço com mapa, prazo de entrega, antecedência mínima para pedir, forma de pagamento, se atende grandes quantidades, frete, pedido mínimo, desconto à vista e os últimos preços de cada loja.
+- **Excel:** de um orçamento (mapa de cotação, plano, cotações e catálogo com logotipos) ou geral (orçamentos, lista geral com o preço de cada loja e catálogo).
+- Mostra quem está com o quadro aberto e em qual orçamento, funciona offline (envia ao reconectar) e permite desfazer exclusões.
 
 ## Desenvolvimento
 
@@ -25,7 +29,7 @@ npm test          # testes da lógica (preços, lista colada, combinações de l
 npm run build     # gera dist/
 ```
 
-Para testar sem Firebase, sirva `dist/` e abra com `?local` na URL (ex.: `http://localhost:8080/?local`). Nesse modo os dados ficam no navegador e as abas sincronizam entre si.
+Para testar sem Firebase, sirva `dist/` e abra com `?local` na URL (ex.: `http://localhost:8765/?local`). Nesse modo os dados ficam no navegador e as abas sincronizam entre si. Os testes de ponta a ponta em `scripts/` (Playwright) usam esse modo: `e2e-budgets.py` (orçamentos, lista geral, fornecedores, exportações e migração), `e2e.py`, `e2e-approvals.py`, `sync-test.py` e `first-visit.py`.
 
 ### Publicar uma nova versão
 
@@ -39,18 +43,38 @@ O link de cada quadro (`#/<id>`) é o que dá acesso aos dados: não coloque lin
 
 ### Regras do Firestore
 
-As regras ficam em `firestore.rules`. Para alterar, cole o conteúdo em Firebase Console → Firestore → Regras → Publicar (ou use `firebase deploy --only firestore:rules`).
+As regras ficam em `firestore.rules`. Para alterar, cole o conteúdo em Firebase Console → Firestore → Regras → Publicar (ou use `firebase deploy --only firestore:rules`). Publique as regras **antes** de uma versão do app que use caminhos novos no banco.
+
+### Dados
+
+```
+boards/{quadro}                         título, tolerância, custo por loja a mais
+  budgets/{orçamento}                   nome, situação, resumo para a lista
+    items/{id}                          materiais do orçamento
+    quotes/{item}_{loja}                cotações
+  materials/{id}                        lista geral (último preço de cada loja em prices.{loja})
+  suppliers/{id}                        catálogo de fornecedores
+  presence/{aparelho}                   quem está com o quadro aberto
+```
+
+Quadros criados antes dos orçamentos guardavam `items` e `quotes` direto no quadro; ao abrir, o app move tudo para um orçamento chamado "Orçamento inicial".
 
 ### Estrutura
 
 ```
 src/
-  app.jsx                 telas, cabeçalho, compartilhar, nome
-  views/                  Materiais, painel do material, Fornecedores, Onde comprar
-  lib/analysis.js         melhor preço, situação dos itens e otimização de lojas
-  lib/paste.js            leitura de listas coladas
+  app.jsx                 rotas, cabeçalho, compartilhar, nome
+  routes.js               endereços (#/quadro, #/quadro/o/orçamento…)
+  views/budgets.jsx       lista de orçamentos, cabeçalho do orçamento, novo/duplicar
+  views/general.jsx       lista geral de materiais e o painel de cada material
+  views/materials.jsx     materiais e cotações de um orçamento, colar lista
+  views/where.jsx         onde comprar e plano de compra
+  views/suppliers.jsx     catálogo de fornecedores
+  lib/analysis.js         melhor preço, situação, resumo e otimização de lojas
+  lib/paste.js            leitura de listas coladas (com cabeçalho)
+  lib/import.js           leitura de arquivos .xlsx/.csv
   lib/export.js           geração do Excel (carregado só quando usado)
-  data/session.js         leitura em tempo real e ações de escrita
+  data/session.js         leitura em tempo real, ações de escrita e migração
   data/backend-*.js       Firebase (produção) e banco local (?local, para testes)
   styles.css              visual
 ```

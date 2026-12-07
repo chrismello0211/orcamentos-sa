@@ -1,14 +1,14 @@
 // Aba "Fornecedores" e o painel de cada loja (contato e condições de compra).
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { useBoard, useDerived } from '../ctx.js';
+import { useBoard, useDerived, useWorkspace } from '../ctx.js';
 import { useStore } from '../data/store.js';
 import { Drawer, Icon, TextField, NumberField, Field, Segmented, toast, confirmAction, colorFor } from '../ui/kit.jsx';
-import { money, cents, plural, waLink, telLink, safeUrl, hostOf, normalize, pct, initials } from '../lib/format.js';
+import { money, cents, plural, waLink, telLink, safeUrl, hostOf, normalize, pct, initials, relTime } from '../lib/format.js';
 import { imageToLogo, imageFromTransfer } from '../lib/image.js';
-import { qtyLabel } from '../lib/units.js';
-import { supplierStats, storeCost, bestOption, qtyOf } from '../lib/analysis.js';
+import { qtyLabel, unitShort } from '../lib/units.js';
+import { storeCost, bestOption, qtyOf } from '../lib/analysis.js';
 import { SupplierTerms } from './item-drawer.jsx';
-import { Plus, X, Trash2, ExternalLink, MessageCircle, Phone, Store, Truck, TriangleAlert, Mail, MapPin, ImagePlus, Search, BookUser } from 'lucide';
+import { Plus, X, Trash2, ExternalLink, MessageCircle, Phone, Store, Truck, TriangleAlert, Mail, MapPin, ImagePlus, Search, BookUser, Tag } from 'lucide';
 
 const BULK_LABEL = { yes: 'Sim', partial: 'Em parte', no: 'Não' };
 const mapsLink = (address) => (address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}` : null);
@@ -16,21 +16,22 @@ const mailLink = (email) => (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '
 
 /** Logotipo da loja: o enviado, o ícone do site ou as iniciais. */
 export function SupplierLogo({ s, size = 44 }) {
-  const [failed, setFailed] = useState(false);
+  // guarda para qual site o ícone falhou (trocar o site tenta de novo)
+  const [failedHost, setFailedHost] = useState(null);
   const host = hostOf(s?.url);
   const style = { width: `${size}px`, height: `${size}px` };
-  useEffect(() => setFailed(false), [host]);
   if (s?.logo) return <img class="slogo" src={s.logo} alt="" style={style} />;
-  if (host && !failed)
+  if (host && failedHost !== host)
     return (
       <img
+        key={host}
         class="slogo slogo--site"
         src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=128`}
         alt=""
         style={style}
         referrerpolicy="no-referrer"
-        onLoad={(e) => e.currentTarget.naturalWidth < 32 && setFailed(true)}
-        onError={() => setFailed(true)}
+        onLoad={(e) => e.currentTarget.naturalWidth < 32 && setFailedHost(host)}
+        onError={() => setFailedHost(host)}
       />
     );
   return (
@@ -40,20 +41,46 @@ export function SupplierLogo({ s, size = 44 }) {
   );
 }
 
+/** Números de cada loja a partir da lista geral (último preço de cada material). */
+export function catalogStats(materialList, suppliers) {
+  const stats = new Map(Object.keys(suppliers).map((id) => [id, { priced: 0, cheapest: 0, lastAt: 0 }]));
+  for (const m of materialList) {
+    const prices = Object.entries(m.prices || {}).filter(([sid, p]) => suppliers[sid] && Number.isFinite(p?.price) && p.price > 0);
+    if (!prices.length) continue;
+    const min = Math.min(...prices.map(([, p]) => p.price));
+    for (const [sid, p] of prices) {
+      const st = stats.get(sid);
+      st.priced++;
+      if (prices.length > 1 && p.price === min) st.cheapest++;
+      if ((p.at || 0) > st.lastAt) st.lastAt = p.at || 0;
+    }
+  }
+  return stats;
+}
+
 export function SuppliersView() {
   const { ui } = useBoard();
-  const d = useDerived();
+  const w = useWorkspace();
   const [query, setQuery] = useState('');
-  const stats = useMemo(() => supplierStats({ items: d.itemList, suppliers: d.suppliers, index: d.index }), [d]);
+  const [sector, setSector] = useState('');
+  const stats = useMemo(() => catalogStats(w.materialList, w.suppliers), [w.materialList, w.suppliers]);
+  const sectors = useMemo(() => {
+    const count = new Map();
+    for (const s of w.supplierList) if (s.sector) count.set(s.sector, (count.get(s.sector) || 0) + 1);
+    return [...count.entries()].sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'));
+  }, [w.supplierList]);
+  useEffect(() => {
+    if (sector && !sectors.some(([k]) => k === sector)) setSector('');
+  }, [sectors]);
   const list = useMemo(() => {
     const q = normalize(query);
-    return [...d.supplierList]
-      .filter((s) => !q || normalize([s.name, s.address, s.email, s.payment, s.notes].join(' ')).includes(q))
-      .sort((a, b) => (stats.get(b.id)?.quotes || 0) - (stats.get(a.id)?.quotes || 0) || a.name.localeCompare(b.name, 'pt-BR'));
-  }, [d, stats, query]);
-  const noFreight = d.supplierList.filter((s) => !Number.isFinite(s.freight) && (stats.get(s.id)?.quotes || 0) > 0);
+    return [...w.supplierList]
+      .filter((s) => (!sector || s.sector === sector) && (!q || normalize([s.name, s.sector, s.address, s.email, s.payment, s.notes].join(' ')).includes(q)))
+      .sort((a, b) => (stats.get(b.id)?.priced || 0) - (stats.get(a.id)?.priced || 0) || a.name.localeCompare(b.name, 'pt-BR'));
+  }, [w.supplierList, stats, query, sector]);
+  const noFreight = w.supplierList.filter((s) => !Number.isFinite(s.freight) && (stats.get(s.id)?.priced || 0) > 0);
 
-  if (!d.supplierList.length) {
+  if (!w.supplierList.length) {
     return (
       <section class="view">
         <div class="empty">
@@ -62,7 +89,7 @@ export function SuppliersView() {
           </div>
           <h2 class="empty__title">O catálogo ainda está vazio</h2>
           <p class="empty__text">
-            As lojas entram aqui quando vocês registram a primeira cotação. Também dá para cadastrar antes, com logotipo, contatos, prazo de entrega e forma de pagamento.
+            As lojas entram aqui quando vocês registram a primeira cotação. Também dá para cadastrar antes, com logotipo, contatos, dimensão ou setor, prazo de entrega e forma de pagamento.
           </p>
           <div class="empty__actions">
             <button class="btn btn--primary btn--lg" onClick={() => ui.set({ supplierId: 'new' })}>
@@ -80,21 +107,41 @@ export function SuppliersView() {
       <div class="view__head">
         <div>
           <h2 class="h2">Catálogo de fornecedores</h2>
-          <p class="view__lede">Contatos e condições de cada empresa. Frete, pedido mínimo e desconto à vista entram na conta de Onde comprar.</p>
+          <p class="view__lede">Contatos e condições de cada empresa, valendo para todos os orçamentos. Frete, pedido mínimo e desconto à vista entram na conta de Onde comprar.</p>
         </div>
-        <div class="view__tools">
-          {d.supplierList.length > 6 && (
-            <label class="search search--sm">
-              <Icon i={Search} size={16} />
-              <input type="search" placeholder="Buscar fornecedor" value={query} onInput={(e) => setQuery(e.currentTarget.value)} aria-label="Buscar fornecedor" />
-            </label>
-          )}
-          <button class="btn btn--primary" onClick={() => ui.set({ supplierId: 'new' })}>
-            <Icon i={Plus} />
-            Novo fornecedor
-          </button>
-        </div>
+        <button class="btn btn--primary" onClick={() => ui.set({ supplierId: 'new' })}>
+          <Icon i={Plus} />
+          Novo fornecedor
+        </button>
       </div>
+
+      {(w.supplierList.length > 4 || sectors.length > 0) && (
+        <div class="toolbar">
+          <label class="search">
+            <Icon i={Search} size={17} />
+            <input type="search" placeholder="Buscar fornecedor" value={query} onInput={(e) => setQuery(e.currentTarget.value)} aria-label="Buscar fornecedor" />
+            {query && (
+              <button class="icon-btn icon-btn--sm" aria-label="Limpar busca" onClick={() => setQuery('')}>
+                <Icon i={X} size={15} />
+              </button>
+            )}
+          </label>
+          {sectors.length > 0 && (
+            <div class="filters" role="group" aria-label="Filtrar por dimensão ou setor">
+              <button class={`fchip ${!sector ? 'is-on' : ''}`} aria-pressed={!sector} onClick={() => setSector('')}>
+                Todos
+                <span class="fchip__n">{w.supplierList.length}</span>
+              </button>
+              {sectors.map(([k, n]) => (
+                <button key={k} class={`fchip ${sector === k ? 'is-on' : ''}`} aria-pressed={sector === k} onClick={() => setSector(sector === k ? '' : k)}>
+                  {k}
+                  <span class="fchip__n">{n}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {noFreight.length > 0 && (
         <p class="notice">
@@ -107,15 +154,15 @@ export function SuppliersView() {
 
       <div class="catalog">
         {list.map((s) => (
-          <SupplierCard key={s.id} s={s} st={stats.get(s.id)} total={d.itemList.length} onOpen={() => ui.set({ supplierId: s.id })} />
+          <SupplierCard key={s.id} s={s} st={stats.get(s.id)} onOpen={() => ui.set({ supplierId: s.id })} />
         ))}
       </div>
-      {!list.length && <p class="tbl__empty">Nenhum fornecedor com essa busca.</p>}
+      {!list.length && <p class="tbl__empty">Nenhum fornecedor com esse filtro.</p>}
     </section>
   );
 }
 
-function SupplierCard({ s, st = { quotes: 0, cheapest: 0, sub: 0, covered: 0 }, total, onOpen }) {
+function SupplierCard({ s, st = { priced: 0, cheapest: 0, lastAt: 0 }, onOpen }) {
   const wa = waLink(s.phone);
   const tel = telLink(s.phone);
   const site = safeUrl(s.url);
@@ -152,6 +199,12 @@ function SupplierCard({ s, st = { quotes: 0, cheapest: 0, sub: 0, covered: 0 }, 
             <a class="scard__site" href={site} target="_blank" rel="noopener noreferrer">
               {hostOf(site)}
             </a>
+          )}
+          {s.sector && (
+            <span class="scard__sector" title={`Dimensão / setor: ${s.sector}`}>
+              <Icon i={Tag} size={13} />
+              <span>{s.sector}</span>
+            </span>
           )}
         </div>
       </header>
@@ -194,19 +247,17 @@ function SupplierCard({ s, st = { quotes: 0, cheapest: 0, sub: 0, covered: 0 }, 
         ))}
       </dl>
       <footer class="scard__stats">
-        {st.quotes ? (
+        {st.priced ? (
           <>
             <span>
-              <strong>{st.quotes}</strong> {st.quotes === 1 ? 'cotação' : 'cotações'}
+              <strong>{st.priced}</strong> {st.priced === 1 ? 'material com preço' : 'materiais com preço'}
             </span>
-            <span>
-              mais barata em <strong>{st.cheapest}</strong>
-            </span>
-            {st.covered > 0 && (
-              <span title={`Comprando aqui os ${st.covered} materiais que esta loja cotou`}>
-                tudo daqui: <strong class="num">{cents(st.sub)}</strong>
+            {st.cheapest > 0 && (
+              <span>
+                mais barata em <strong>{st.cheapest}</strong>
               </span>
             )}
+            {st.lastAt > 0 && <span class="muted">última cotação {relTime(st.lastAt)}</span>}
           </>
         ) : (
           <span class="muted">Nenhuma cotação ainda</span>
@@ -354,7 +405,23 @@ function NewSupplier({ close }) {
 
 function SupplierPanel({ s, d, close }) {
   const { session, ui } = useBoard();
+  const w = useWorkspace();
   const a = session.actions;
+  const [showAll, setShowAll] = useState(false);
+  const sectorOptions = useMemo(() => [...new Set(w.supplierList.map((x) => x.sector).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'pt-BR')), [w.supplierList]);
+  const recent = useMemo(
+    () =>
+      w.materialList
+        .map((m) => ({ m, p: m.prices?.[s.id] }))
+        .filter(({ p }) => Number.isFinite(p?.price) && p.price > 0)
+        .map(({ m, p }) => {
+          const others = Object.entries(m.prices || {}).filter(([sid, q]) => sid !== s.id && w.suppliers[sid] && Number.isFinite(q?.price) && q.price > 0);
+          const min = Math.min(...others.map(([, q]) => q.price));
+          return { m, p, isBest: others.length > 0 && p.price <= min, diff: others.length && p.price > min ? p.price - min : 0, min };
+        })
+        .sort((x, y) => (y.p.at || 0) - (x.p.at || 0)),
+    [w.materialList, w.suppliers, s.id],
+  );
   const save = (patch) => a.updateSupplier(s.id, patch);
   const wa = waLink(s.phone);
   const tel = telLink(s.phone);
@@ -377,10 +444,10 @@ function SupplierPanel({ s, d, close }) {
   const covered = rows.filter((r) => r.o.valid).length;
 
   const remove = async () => {
-    if (rows.length) {
+    if (rows.length || recent.length) {
       const ok = await confirmAction({
         title: `Excluir ${s.name}?`,
-        message: `${rows.length === 1 ? 'A cotação deste fornecedor também será apagada' : `As ${rows.length} cotações deste fornecedor também serão apagadas`}, e os materiais marcados para comprar aqui ficam sem loja escolhida.`,
+        message: 'Ele sai do catálogo, as cotações dele deixam de contar em todos os orçamentos e os materiais marcados para comprar aqui ficam sem loja escolhida.',
         confirm: 'Excluir fornecedor',
         danger: true,
       });
@@ -406,6 +473,14 @@ function SupplierPanel({ s, d, close }) {
       <div class="drawer__body">
         <LogoEditor s={s} save={save} />
         <TextField id="sup-title" class="input--title" value={s.name} required maxLength={120} onSave={(v) => save({ name: v })} aria-label="Nome do fornecedor" />
+        <Field label="Dimensão / setor" htmlFor="sp-sector" hint="Use o mesmo nome para agrupar. No catálogo dá para filtrar por aqui.">
+          <TextField id="sp-sector" value={s.sector || ''} list="sector-list" placeholder="Ex.: Elétrica, Hidráulica, Escritório" maxLength={120} onSave={(v) => save({ sector: v })} />
+          <datalist id="sector-list">
+            {sectorOptions.map((x) => (
+              <option key={x} value={x} />
+            ))}
+          </datalist>
+        </Field>
 
         <h3 class="h3 section-title">Contato</h3>
         <div class="grid2">
@@ -502,10 +577,11 @@ function SupplierPanel({ s, d, close }) {
           <TextField id="sp-notes" multiline value={s.notes || ''} placeholder="Endereço, vendedor, horário…" maxLength={5000} onSave={(v) => save({ notes: v })} />
         </Field>
 
+        {d.budget && (
         <section class="sup-quotes">
           <div class="quotes__head">
             <h3 class="h3">
-              Cotações desta loja <span class="muted">{rows.length || ''}</span>
+              Cotações em {d.budget.name} <span class="muted">{rows.length || ''}</span>
             </h3>
           </div>
           {rows.length ? (
@@ -552,7 +628,45 @@ function SupplierPanel({ s, d, close }) {
               </div>
             </>
           ) : (
-            <p class="muted">Nenhuma cotação registrada para esta loja ainda.</p>
+            <p class="muted">Nenhuma cotação desta loja neste orçamento.</p>
+          )}
+        </section>
+        )}
+
+        <section class="sup-quotes">
+          <div class="quotes__head">
+            <h3 class="h3">
+              Últimos preços desta loja <span class="muted">{recent.length || ''}</span>
+            </h3>
+            {recent.length > 0 && <span class="quotes__hint">da lista geral, todos os orçamentos</span>}
+          </div>
+          {recent.length ? (
+            <>
+              <ul class="mini-list">
+                {(showAll ? recent : recent.slice(0, 12)).map(({ m, p, isBest, diff, min }) => (
+                  <li key={m.id}>
+                    <button class="mini-row" onClick={() => ui.set({ supplierId: null, materialId: m.id })}>
+                      <span class="mini-row__name">
+                        {m.name}
+                        <span class="muted"> {p.at ? relTime(p.at) : ''}</span>
+                      </span>
+                      <span class="mini-row__price num">
+                        <span class={isBest ? 'marker' : ''}>{money(p.price)}</span>
+                        <span class="muted">/{unitShort(m.unit || 'un')}</span>
+                        {diff > 0 && <span class="mini-row__diff">+{pct(diff / min)}</span>}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {recent.length > 12 && (
+                <button class="linklike show-all" onClick={() => setShowAll((v) => !v)}>
+                  {showAll ? 'Mostrar menos' : `Mostrar todos (${recent.length})`}
+                </button>
+              )}
+            </>
+          ) : (
+            <p class="muted">Nenhum preço desta loja ainda. Os preços aparecem aqui conforme vocês cotam materiais nos orçamentos.</p>
           )}
         </section>
       </div>

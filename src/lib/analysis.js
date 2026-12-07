@@ -371,3 +371,35 @@ export function supplierStats({ items, suppliers, index }) {
   }
   return stats;
 }
+
+/**
+ * Resumo de um orçamento para a lista de orçamentos (contagens; dinheiro em centavos).
+ * ready = materiais com `target` cotações ou mais; decided = com loja escolhida que tem preço.
+ */
+export function budgetSummary({ items, quotes = [], suppliers, tolerancePct = DEFAULT_TOLERANCE, target = TARGET_QUOTES, index }) {
+  const idx = index || buildIndex(items, suppliers, quotes, tolerancePct);
+  const out = { items: items.length, ready: 0, decided: 0, bought: 0, auth: 0, plan: 0, best: 0, approved: 0, activityAt: 0 };
+  const seen = (t) => {
+    if (Number.isFinite(t) && t > out.activityAt) out.activityAt = t;
+  };
+  for (const it of items) {
+    const opts = idx.get(it.id) || [];
+    const priced = opts.filter((o) => Number.isFinite(o.price) && o.price > 0).length;
+    if (priced >= target) out.ready++;
+    const chosen = it.decision ? opts.find((o) => o.supplierId === it.decision && Number.isFinite(o.price) && o.price > 0) : null;
+    if (chosen) out.decided++;
+    if (it.bought) out.bought++;
+    const best = bestOption(opts);
+    if (best) out.best += Math.round(qtyOf(it) * toCents(best.price));
+    const ap = approvalOf(it, tolerancePct);
+    if (ap) {
+      out.approved += ap.total;
+      const ref = chosen || best;
+      if (ref && complianceOf(ap, it, ref.price) === 'auth') out.auth++;
+    }
+    seen(it.updatedAt);
+  }
+  for (const q of quotes) seen(q.updatedAt);
+  out.plan = planFromDecisions({ items, suppliers, index: idx, tolerancePct }).total;
+  return out;
+}

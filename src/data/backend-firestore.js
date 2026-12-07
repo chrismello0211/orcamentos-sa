@@ -21,6 +21,8 @@ import {
   deleteDoc,
   writeBatch,
   serverTimestamp,
+  deleteField,
+  getDocs,
   Timestamp,
 } from 'firebase/firestore';
 import { firebaseConfig } from '../firebase-config.js';
@@ -30,7 +32,9 @@ let instance = null;
 function plain(data) {
   const out = {};
   for (const [k, v] of Object.entries(data || {})) {
-    out[k] = v instanceof Timestamp ? v.toMillis() : v;
+    if (v instanceof Timestamp) out[k] = v.toMillis();
+    else if (v && typeof v === 'object' && !Array.isArray(v)) out[k] = plain(v);
+    else out[k] = v;
   }
   return out;
 }
@@ -89,6 +93,11 @@ export function firestoreBackend() {
     ready,
     newId: (collPath) => doc(collection(db, collPath)).id,
     now: () => serverTimestamp(),
+    delField: () => deleteField(),
+    async getColl(path) {
+      const snap = await getDocs(collection(db, path));
+      return snap.docs.map((d) => ({ id: d.id, data: plain(d.data({ serverTimestamps: 'estimate' })) }));
+    },
     watchDoc(path, onData, onError) {
       return onSnapshot(
         ref(path),

@@ -1,9 +1,13 @@
-// Um quadro aberto: escuta tudo em tempo real e oferece as ações de escrita.
+// Um quadro (espaço de trabalho) aberto: orçamentos, lista geral de materiais, fornecedores
+// e presença em tempo real; o orçamento aberto carrega seus itens e cotações.
 import { createStore } from './store.js';
 import { cleanUnit } from '../lib/units.js';
+import { normalize } from '../lib/format.js';
+import { budgetSummary } from '../lib/analysis.js';
 
 const ONLINE_MS = 75 * 1000;
 const STALE_PRESENCE_MS = 24 * 60 * 60 * 1000;
+const LEGACY_BUDGET_ID = 'orcamentoinicial0000';
 
 export function randomId(len = 22) {
   const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
@@ -24,6 +28,23 @@ export function clientId() {
   }
 }
 
+/** Chave de material: mesmo nome (sem acentos/maiúsculas/espaços extras) = mesmo material. */
+export function materialKey(name) {
+  return normalize(name).replace(/\s+/g, ' ').trim();
+}
+
+/** Id fixo a partir da chave: duas pessoas cadastrando o mesmo material caem no mesmo documento. */
+export function materialIdOf(key) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < key.length; i++) {
+    const c = key.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ c, 0x5bd1e995) >>> 0;
+  }
+  return `m${h1.toString(36)}${h2.toString(36)}`.padEnd(20, '0').slice(0, 24);
+}
+
 const str = (v, max) => String(v ?? '').trim().slice(0, max);
 const numOrNull = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 
@@ -42,6 +63,7 @@ function cleanItem(d) {
     out.approved = v != null && v > 0 ? v : null;
   }
   if ('approvedPer' in d) out.approvedPer = d.approvedPer === 'unit' ? 'unit' : 'total';
+  if ('materialId' in d) out.materialId = d.materialId ? str(d.materialId, 64) : null;
   return out;
 }
 
@@ -54,7 +76,7 @@ function cleanSupplier(d) {
   for (const k of ['url']) if (k in d) out[k] = str(d[k], 1000);
   for (const k of ['email']) if (k in d) out[k] = str(d[k], 200);
   for (const k of ['address']) if (k in d) out[k] = str(d[k], 500);
-  for (const k of ['leadTime', 'orderAdvance']) if (k in d) out[k] = str(d[k], 120);
+  for (const k of ['leadTime', 'orderAdvance', 'sector']) if (k in d) out[k] = str(d[k], 120);
   for (const k of ['payment']) if (k in d) out[k] = str(d[k], 300);
   for (const k of ['notes']) if (k in d) out[k] = str(d[k], 5000);
   if ('bulk' in d) out.bulk = BULK.includes(d.bulk) ? d.bulk : null;
@@ -72,6 +94,8 @@ function cleanQuote(d) {
   return out;
 }
 
+const STATUSES = ['open', 'done', 'archived'];
+
 const withoutId = ({ id, ...rest }) => rest;
 
 export function openBoard({ backend, boardId, getMe, onError }) {
@@ -81,11 +105,15 @@ export function openBoard({ backend, boardId, getMe, onError }) {
     status: 'loading',
     error: null,
     board: null,
-    items: {},
+    budgets: {},
     suppliers: {},
-    quotes: {},
+    materials: {},
     presence: {},
-    loaded: { items: false, suppliers: false, quotes: false },
+    loaded: { budgets: false, suppliers: false, materials: false },
+    budgetId: null,
+    budgetState: 'idle', // idle | loading | ready
+    items: {},
+    quotes: {},
     pending: false,
     fromCache: true,
     flash: {},
@@ -94,6 +122,7 @@ export function openBoard({ backend, boardId, getMe, onError }) {
   const pendingBy = {};
   const fromCacheBy = {};
   const unsubs = [];
+  let budgetUnsubs = [];
   let flashTimer = null;
   let disposed = false;
 
@@ -101,7 +130,6 @@ export function openBoard({ backend, boardId, getMe, onError }) {
     console.error(`[orçamentos] ${what}`, err);
     onError?.(what, err);
   };
-
   const listenError = (err) => {
     console.error('[orçamentos] listener', err);
     store.set({ status: 'error', error: err });
@@ -123,9 +151,10 @@ export function openBoard({ backend, boardId, getMe, onError }) {
     }, 1900);
   };
 
-  const onColl = (coll) => (snap) => {
+  const onColl = (coll, { budget = null } = {}) => (snap) => {
     if (disposed) return;
     const s = store.get();
+    if (budget && s.budgetId !== budget) return; // resposta atrasada de um orçamento que já foi fechado
     pendingBy[coll] = snap.pending;
     fromCacheBy[coll] = snap.fromCache;
     const obj = {};
@@ -149,6 +178,7 @@ export function openBoard({ backend, boardId, getMe, onError }) {
       fromCache: Object.values(fromCacheBy).some(Boolean),
     };
     if (coll in s.loaded && !s.loaded[coll]) patch.loaded = { ...s.loaded, [coll]: true };
+    if (budget && s.budgetState === 'loading' && coll === 'items') patch.budgetState = 'ready';
     if (coll !== 'presence' && snap.changes.length) {
       const now = Date.now();
       let flash = null;
@@ -166,6 +196,105 @@ export function openBoard({ backend, boardId, getMe, onError }) {
     store.set(patch);
   };
 
+  const meta = (isNew) => {
+    const name = str(getMe()?.name, 60);
+    const t = backend.now();
+    return isNew ? { createdAt: t, createdBy: name, updatedAt: t, updatedBy: name } : { updatedAt: t, updatedBy: name };
+  };
+  const p = (coll, id) => `${base}/${coll}/${id}`;
+  const bpath = (budgetId) => `${base}/budgets/${budgetId}`;
+  const ip = (budgetId, id) => `${bpath(budgetId)}/items/${id}`;
+  const qp = (budgetId, id) => `${bpath(budgetId)}/quotes/${id}`;
+  const active = () => store.get().budgetId;
+  const summaryOf = (items, quotes = []) => {
+    const st = store.get();
+    const tol = Number.isFinite(st.board?.tolerancePct) ? st.board.tolerancePct : undefined;
+    return budgetSummary({ items, quotes, suppliers: st.suppliers, tolerancePct: tol, target: st.board?.targetQuotes || undefined });
+  };
+
+  /* ---------- lista geral de materiais ---------- */
+  // Devolve as operações que registram (ou atualizam) os materiais na lista geral.
+  const materialOps = (list, budgetId, { usedAt = backend.now() } = {}) => {
+    const mats = store.get().materials;
+    const byKey = new Map(Object.values(mats).map((m) => [m.key, m.id]));
+    const seen = new Set();
+    const ops = [];
+    const ids = list.map((d) => {
+      const key = materialKey(d.name);
+      if (!key) return null;
+      const id = byKey.get(key) || materialIdOf(key);
+      if (!seen.has(id)) {
+        seen.add(id);
+        const exists = !!mats[id];
+        const data = {
+          key,
+          budgets: { [budgetId]: usedAt },
+          lastUsedAt: usedAt,
+          lastBudgetId: budgetId,
+          lastQty: numOrNull(d.qty) ?? 1,
+          ...(d.unit ? { unit: cleanUnit(d.unit) } : {}),
+          ...(d.category ? { category: str(d.category, 80) } : {}),
+          ...(numOrNull(d.approved) ? { lastApproved: numOrNull(d.approved), lastApprovedPer: d.approvedPer === 'unit' ? 'unit' : 'total' } : {}),
+          updatedAt: backend.now(),
+          updatedBy: str(getMe()?.name, 60),
+        };
+        // (sem "prices: {}" aqui: num merge, um mapa vazio apagaria os preços já guardados)
+        if (!exists) Object.assign(data, { name: str(d.name, 300), createdAt: backend.now(), createdBy: str(getMe()?.name, 60) });
+        ops.push({ op: 'set', path: p('materials', id), data, merge: true });
+      }
+      return id;
+    });
+    return { ops, ids };
+  };
+
+  /* ---------- carga e migração ---------- */
+  // Versões antigas guardavam itens e cotações direto no quadro: move tudo para um orçamento.
+  const migrateLegacy = async () => {
+    // espera a lista de orçamentos e a lista geral chegarem (para não duplicar nada)
+    for (let i = 0; i < 40 && !disposed; i++) {
+      const { loaded } = store.get();
+      if (loaded.budgets && loaded.materials && loaded.suppliers) break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    if (disposed) return;
+    const [items, quotes] = await Promise.all([backend.getColl(`${base}/items`), backend.getColl(`${base}/quotes`)]);
+    if (!items.length && !quotes.length) return;
+    const B = LEGACY_BUDGET_ID;
+    const ops = [];
+    const itemData = items.map((d) => ({ id: d.id, ...d.data }));
+    if (!store.get().budgets[B]) {
+      // quem começou a lista e quando (o item mais antigo)
+      const first = [...itemData].sort((a, b) => (a.createdAt || Infinity) - (b.createdAt || Infinity))[0];
+      const created = first && Number.isFinite(first.createdAt) ? { createdAt: first.createdAt, createdBy: str(first.createdBy, 60) || str(getMe()?.name, 60) } : {};
+      const summary = summaryOf(
+        itemData,
+        quotes.map((q) => ({ id: q.id, ...q.data })),
+      );
+      ops.push({ op: 'set', path: bpath(B), data: { name: 'Orçamento inicial', status: 'open', ...meta(true), ...created, summary }, merge: true });
+    }
+    const { ops: mops, ids } = materialOps(itemData, B);
+    ops.push(...mops);
+    itemData.forEach((it, i) => {
+      ops.push({ op: 'set', path: ip(B, it.id), data: { ...withoutId(it), materialId: ids[i] } });
+      ops.push({ op: 'del', path: `${base}/items/${it.id}` });
+    });
+    const matOf = new Map(itemData.map((it, i) => [it.id, ids[i]]));
+    for (const q of quotes) {
+      ops.push({ op: 'set', path: qp(B, q.id), data: q.data });
+      ops.push({ op: 'del', path: `${base}/quotes/${q.id}` });
+      const mid = matOf.get(q.data.itemId);
+      if (mid && Number.isFinite(q.data.price) && q.data.price > 0) {
+        ops.push({
+          op: 'set',
+          path: p('materials', mid),
+          data: { prices: { [q.data.supplierId]: { price: q.data.price, at: q.data.updatedAt || Date.now(), budgetId: B } } },
+          merge: true,
+        });
+      }
+    }
+    await backend.batch(ops);
+  };
+
   backend.ready
     .then(() => {
       if (disposed) return;
@@ -175,13 +304,16 @@ export function openBoard({ backend, boardId, getMe, onError }) {
           (snap) => {
             if (disposed) return;
             pendingBy.board = snap.pending;
-            if (snap.exists) store.set({ board: snap.data, status: 'ready' });
-            else if (!snap.fromCache) store.set({ status: 'notfound' });
+            if (snap.exists) {
+              const first = store.get().status !== 'ready';
+              store.set({ board: snap.data, status: 'ready' });
+              if (first) setTimeout(() => migrateLegacy().catch((err) => console.error('[orçamentos] migração', err)), 800);
+            } else if (!snap.fromCache) store.set({ status: 'notfound' });
           },
           listenError,
         ),
       );
-      for (const coll of ['items', 'suppliers', 'quotes', 'presence']) {
+      for (const coll of ['budgets', 'suppliers', 'materials', 'presence']) {
         unsubs.push(backend.watchColl(`${base}/${coll}`, onColl(coll), coll === 'presence' ? () => {} : listenError));
       }
     })
@@ -190,15 +322,8 @@ export function openBoard({ backend, boardId, getMe, onError }) {
       store.set({ status: 'error', error: err });
     });
 
-  const meta = (isNew) => {
-    const name = str(getMe()?.name, 60);
-    const t = backend.now();
-    return isNew ? { createdAt: t, createdBy: name, updatedAt: t, updatedBy: name } : { updatedAt: t, updatedBy: name };
-  };
-  const p = (coll, id) => `${base}/${coll}/${id}`;
-
   /* ---------- presença ---------- */
-  let presenceTab = 'materiais';
+  let presenceTab = 'orcamentos';
   let beatTimer = null;
   const beat = () => {
     const who = getMe();
@@ -219,6 +344,8 @@ export function openBoard({ backend, boardId, getMe, onError }) {
 
   const restore = (docs) => backend.batch(docs.map(([path, data]) => ({ op: 'set', path, data }))).catch(fail('desfazer'));
 
+  const itemDefaults = { name: '', spec: '', notes: '', category: '', unit: 'un', qty: 1, decision: null, bought: false, approved: null, approvedPer: 'total', materialId: null };
+
   const actions = {
     setTab(tab) {
       if (tab === presenceTab) return;
@@ -235,67 +362,303 @@ export function openBoard({ backend, boardId, getMe, onError }) {
       return backend.update(base, { ...out, ...meta(false) }).catch(fail('salvar o quadro'));
     },
 
-    addItem(data) {
-      const id = backend.newId(`${base}/items`);
-      const doc = { name: '', spec: '', notes: '', category: '', unit: 'un', qty: 1, decision: null, bought: false, approved: null, approvedPer: 'total', ...cleanItem(data), order: Date.now(), ...meta(true) };
-      backend.set(p('items', id), doc).catch(fail('adicionar o material'));
-      return id;
+    /* ----- orçamentos ----- */
+    openBudget(budgetId) {
+      if (store.get().budgetId === budgetId) return;
+      budgetUnsubs.forEach((u) => u());
+      budgetUnsubs = [];
+      delete pendingBy.items;
+      delete pendingBy.quotes;
+      store.set({ budgetId, budgetState: budgetId ? 'loading' : 'idle', items: {}, quotes: {} });
+      if (!budgetId) return;
+      backend.ready.then(() => {
+        if (disposed || store.get().budgetId !== budgetId) return;
+        budgetUnsubs.push(backend.watchColl(`${bpath(budgetId)}/items`, onColl('items', { budget: budgetId }), listenError));
+        budgetUnsubs.push(backend.watchColl(`${bpath(budgetId)}/quotes`, onColl('quotes', { budget: budgetId }), listenError));
+      });
+    },
+    closeBudget() {
+      actions.openBudget(null);
     },
 
-    addItems(list) {
+    /** Cria um orçamento (opcionalmente já com materiais) e devolve o id. */
+    createBudget({ name, items = [] }) {
+      const id = backend.newId(`${base}/budgets`);
       const t0 = Date.now();
-      const ops = list.map((d, i) => ({
-        op: 'set',
-        path: p('items', backend.newId(`${base}/items`)),
-        data: { name: '', spec: '', notes: '', category: '', unit: 'un', qty: 1, decision: null, bought: false, approved: null, approvedPer: 'total', ...cleanItem(d), order: t0 + i, ...meta(true) },
-      }));
-      return backend.batch(ops).catch(fail('importar a lista'));
-    },
-
-    updateItem(id, patch) {
-      return backend.update(p('items', id), { ...cleanItem(patch), ...meta(false) }).catch(fail('salvar o material'));
-    },
-
-    /** Exclui o material e as cotações dele. Devolve uma função para desfazer. */
-    deleteItem(id) {
-      const s = store.get();
-      const item = s.items[id];
-      if (!item) return () => {};
-      const qs = Object.values(s.quotes).filter((q) => q.itemId === id);
-      backend.batch([{ op: 'del', path: p('items', id) }, ...qs.map((q) => ({ op: 'del', path: p('quotes', q.id) }))]).catch(fail('excluir o material'));
-      return () => restore([[p('items', id), withoutId(item)], ...qs.map((q) => [p('quotes', q.id), withoutId(q)])]);
-    },
-
-    /** Cria ou atualiza a cotação de uma loja para um material. */
-    saveQuote(itemId, supplierId, data) {
-      const id = `${itemId}_${supplierId}`;
-      const exists = store.get().quotes[id];
-      if (exists) backend.update(p('quotes', id), { ...cleanQuote(data), ...meta(false) }).catch(fail('salvar a cotação'));
-      else
-        backend
-          .set(p('quotes', id), { itemId, supplierId, price: null, availability: 'ok', url: '', notes: '', ...cleanQuote(data), ...meta(true) })
-          .catch(fail('salvar a cotação'));
+      const docs = [];
+      const ops = [];
+      if (items.length) {
+        const { ops: mops, ids } = materialOps(items, id);
+        ops.push(...mops);
+        items.forEach((d, i) => {
+          const itemId = backend.newId(`${bpath(id)}/items`);
+          const data = { ...itemDefaults, ...cleanItem({ ...d, materialId: ids[i] }), order: t0 + i };
+          docs.push({ id: itemId, ...data });
+          ops.push({ op: 'set', path: ip(id, itemId), data: { ...data, ...meta(true) } });
+        });
+      }
+      const summary = { ...summaryOf(docs), activityAt: t0 };
+      ops.unshift({ op: 'set', path: bpath(id), data: { name: str(name, 160) || 'Novo orçamento', status: 'open', summary, ...meta(true) } });
+      backend.batch(ops).catch(fail('criar o orçamento'));
       return id;
     },
 
-    deleteQuote(id) {
-      const s = store.get();
-      const q = s.quotes[id];
-      if (!q) return () => {};
-      const item = s.items[q.itemId];
-      const ops = [{ op: 'del', path: p('quotes', id) }];
-      const clearDecision = item && item.decision === q.supplierId;
-      if (clearDecision) ops.push({ op: 'update', path: p('items', item.id), data: { decision: null, ...meta(false) } });
-      backend.batch(ops).catch(fail('excluir a cotação'));
+    /** Recalcula o resumo de um orçamento que não está aberto (lendo itens e cotações). */
+    async refreshSummary(budgetId) {
+      if (!budgetId || !store.get().budgets[budgetId]) return;
+      const [items, quotes] = await Promise.all([backend.getColl(`${bpath(budgetId)}/items`), backend.getColl(`${bpath(budgetId)}/quotes`)]);
+      const summary = summaryOf(
+        items.map((d) => ({ id: d.id, ...d.data })),
+        quotes.map((d) => ({ id: d.id, ...d.data })),
+      );
+      summary.activityAt = Math.max(summary.activityAt, Date.now());
+      await actions.writeSummary(budgetId, summary);
+    },
+
+    updateBudget(budgetId, patch) {
+      const out = {};
+      if ('name' in patch) out.name = str(patch.name, 160) || 'Orçamento';
+      if ('status' in patch) out.status = STATUSES.includes(patch.status) ? patch.status : 'open';
+      if ('notes' in patch) out.notes = str(patch.notes, 2000);
+      return backend.update(bpath(budgetId), { ...out, ...meta(false) }).catch(fail('salvar o orçamento'));
+    },
+
+    /** Resumo do orçamento (contagens e totais) para a lista de orçamentos. Não mexe em "atualizado por". */
+    writeSummary(budgetId, summary) {
+      return backend.update(bpath(budgetId), { summary }).catch(() => {});
+    },
+
+    /** Exclui o orçamento com itens e cotações. Devolve "desfazer". */
+    async deleteBudget(budgetId) {
+      const budget = store.get().budgets[budgetId];
+      if (!budget) return () => {};
+      const [items, quotes] = await Promise.all([backend.getColl(`${bpath(budgetId)}/items`), backend.getColl(`${bpath(budgetId)}/quotes`)]);
+      const mats = store.get().materials;
+      const matIds = [...new Set(items.map((it) => it.data.materialId).filter((mid) => mid && mats[mid]))];
+      await backend.batch([
+        ...quotes.map((q) => ({ op: 'del', path: qp(budgetId, q.id) })),
+        ...items.map((it) => ({ op: 'del', path: ip(budgetId, it.id) })),
+        ...matIds.map((mid) => ({ op: 'update', path: p('materials', mid), data: { [`budgets.${budgetId}`]: backend.delField() } })),
+        { op: 'del', path: bpath(budgetId) },
+      ]);
       return () =>
         backend
           .batch([
-            { op: 'set', path: p('quotes', id), data: withoutId(q) },
-            ...(clearDecision ? [{ op: 'update', path: p('items', item.id), data: { decision: q.supplierId } }] : []),
+            { op: 'set', path: bpath(budgetId), data: withoutId(budget) },
+            ...items.map((it) => ({ op: 'set', path: ip(budgetId, it.id), data: it.data })),
+            ...quotes.map((q) => ({ op: 'set', path: qp(budgetId, q.id), data: q.data })),
+            ...matIds.map((mid) => ({ op: 'update', path: p('materials', mid), data: { [`budgets.${budgetId}`]: backend.now() } })),
           ])
           .catch(fail('desfazer'));
     },
 
+    /** Cria uma cópia só com os materiais (sem cotações nem escolhas). */
+    async duplicateBudget(budgetId, name) {
+      const items = await backend.getColl(`${bpath(budgetId)}/items`);
+      const list = items
+        .map((d) => d.data)
+        .sort((a, b) => (a.order || 0) - (b.order || 0))
+        .map(({ name: n, spec, notes, category, unit, qty, approved, approvedPer }) => ({ name: n, spec, notes, category, unit, qty, approved, approvedPer }));
+      return actions.createBudget({ name, items: list });
+    },
+
+    /* ----- itens do orçamento aberto ----- */
+    addItem(data, budgetId = active()) {
+      const id = backend.newId(`${bpath(budgetId)}/items`);
+      const { ops, ids } = materialOps([data], budgetId);
+      ops.push({ op: 'set', path: ip(budgetId, id), data: { ...itemDefaults, ...cleanItem({ ...data, materialId: ids[0] }), order: Date.now(), ...meta(true) } });
+      backend.batch(ops).catch(fail('adicionar o material'));
+      return id;
+    },
+
+    addItems(list, budgetId = active()) {
+      const t0 = Date.now();
+      const { ops, ids } = materialOps(list, budgetId);
+      list.forEach((d, i) => {
+        ops.push({
+          op: 'set',
+          path: ip(budgetId, backend.newId(`${bpath(budgetId)}/items`)),
+          data: { ...itemDefaults, ...cleanItem({ ...d, materialId: ids[i] }), order: t0 + i, ...meta(true) },
+        });
+      });
+      return backend.batch(ops).catch(fail('importar a lista'));
+    },
+
+    updateItem(id, patch) {
+      const B = active();
+      const s = store.get();
+      const item = s.items[id];
+      const ops = [{ op: 'update', path: ip(B, id), data: { ...cleanItem(patch), ...meta(false) } }];
+      // nome corrigido num material usado só aqui: corrige também na lista geral
+      if (item && 'name' in patch && item.materialId) {
+        const m = s.materials[item.materialId];
+        const newKey = materialKey(patch.name);
+        if (m && newKey && newKey !== m.key && Object.keys(m.budgets || {}).length <= 1) {
+          const { ops: mops, ids } = materialOps([{ ...item, ...patch }], B);
+          ops.push(...mops);
+          // material novo herda os preços e as observações do antigo
+          if (!s.materials[ids[0]] && (Object.keys(m.prices || {}).length || m.notes)) {
+            ops.push({ op: 'set', path: p('materials', ids[0]), data: { ...(m.prices ? { prices: m.prices } : {}), ...(m.notes ? { notes: m.notes } : {}) }, merge: true });
+          }
+          if (ids[0] !== item.materialId) ops.push({ op: 'update', path: ip(B, id), data: { materialId: ids[0] } }, { op: 'del', path: p('materials', item.materialId) });
+        }
+      }
+      return backend.batch(ops).catch(fail('salvar o material'));
+    },
+
+    /** Exclui o material e as cotações dele. Devolve uma função para desfazer. */
+    deleteItem(id) {
+      const B = active();
+      const s = store.get();
+      const item = s.items[id];
+      if (!item) return () => {};
+      const qs = Object.values(s.quotes).filter((q) => q.itemId === id);
+      const ops = [{ op: 'del', path: ip(B, id) }, ...qs.map((q) => ({ op: 'del', path: qp(B, q.id) }))];
+      const mid = item.materialId;
+      const keepMat = Object.values(s.items).some((it) => it.id !== id && it.materialId === mid);
+      const touchMat = mid && s.materials[mid] && !keepMat;
+      if (touchMat) ops.push({ op: 'update', path: p('materials', mid), data: { [`budgets.${B}`]: backend.delField() } });
+      backend.batch(ops).catch(fail('excluir o material'));
+      return () =>
+        backend
+          .batch([
+            { op: 'set', path: ip(B, id), data: withoutId(item) },
+            ...qs.map((q) => ({ op: 'set', path: qp(B, q.id), data: withoutId(q) })),
+            ...(touchMat ? [{ op: 'update', path: p('materials', mid), data: { [`budgets.${B}`]: backend.now() } }] : []),
+          ])
+          .catch(fail('desfazer'));
+    },
+
+    /** Cria ou atualiza a cotação de uma loja para um material (e guarda o preço na lista geral). */
+    saveQuote(itemId, supplierId, data) {
+      const B = active();
+      const s = store.get();
+      const id = `${itemId}_${supplierId}`;
+      const exists = s.quotes[id];
+      const ops = [
+        exists
+          ? { op: 'update', path: qp(B, id), data: { ...cleanQuote(data), ...meta(false) } }
+          : { op: 'set', path: qp(B, id), data: { itemId, supplierId, price: null, availability: 'ok', url: '', notes: '', ...cleanQuote(data), ...meta(true) } },
+      ];
+      const mid = s.items[itemId]?.materialId;
+      const price = numOrNull(data.price);
+      if (mid && s.materials[mid] && price > 0) {
+        ops.push({ op: 'update', path: p('materials', mid), data: { [`prices.${supplierId}`]: { price, at: backend.now(), budgetId: B } } });
+      }
+      backend.batch(ops).catch(fail('salvar a cotação'));
+      return id;
+    },
+
+    deleteQuote(id) {
+      const B = active();
+      const s = store.get();
+      const q = s.quotes[id];
+      if (!q) return () => {};
+      const item = s.items[q.itemId];
+      const ops = [{ op: 'del', path: qp(B, id) }];
+      const clearDecision = item && item.decision === q.supplierId;
+      if (clearDecision) ops.push({ op: 'update', path: ip(B, item.id), data: { decision: null, ...meta(false) } });
+      const m = item?.materialId ? s.materials[item.materialId] : null;
+      const matPrice = m?.prices?.[q.supplierId];
+      const dropPrice = m && matPrice && matPrice.budgetId === B;
+      if (dropPrice) ops.push({ op: 'update', path: p('materials', m.id), data: { [`prices.${q.supplierId}`]: backend.delField() } });
+      backend.batch(ops).catch(fail('excluir a cotação'));
+      return () =>
+        backend
+          .batch([
+            { op: 'set', path: qp(B, id), data: withoutId(q) },
+            ...(clearDecision ? [{ op: 'update', path: ip(B, item.id), data: { decision: q.supplierId } }] : []),
+            ...(dropPrice ? [{ op: 'update', path: p('materials', m.id), data: { [`prices.${q.supplierId}`]: matPrice } }] : []),
+          ])
+          .catch(fail('desfazer'));
+    },
+
+    setDecision(itemId, supplierId) {
+      return backend.update(ip(active(), itemId), { decision: supplierId || null, ...meta(false) }).catch(fail('salvar a escolha'));
+    },
+
+    setBought(itemId, bought) {
+      return backend.update(ip(active(), itemId), { bought: !!bought, ...meta(false) }).catch(fail('salvar'));
+    },
+
+    /** Aplica várias escolhas de uma vez ({ itemId: supplierId }). Devolve "desfazer". */
+    applyAssignment(assignment) {
+      const B = active();
+      const s = store.get();
+      const prev = {};
+      const ops = [];
+      for (const [itemId, supplierId] of Object.entries(assignment)) {
+        const it = s.items[itemId];
+        if (!it || it.decision === supplierId) continue;
+        prev[itemId] = it.decision || null;
+        ops.push({ op: 'update', path: ip(B, itemId), data: { decision: supplierId || null, ...meta(false) } });
+      }
+      if (ops.length) backend.batch(ops).catch(fail('aplicar o plano'));
+      return {
+        changed: ops.length,
+        undo: () =>
+          backend
+            .batch(Object.entries(prev).map(([itemId, d]) => ({ op: 'update', path: ip(B, itemId), data: { decision: d } })))
+            .catch(fail('desfazer')),
+      };
+    },
+
+    /* ----- lista geral de materiais ----- */
+    addMaterial(data) {
+      const key = materialKey(data.name);
+      if (!key) return null;
+      const mats = store.get().materials;
+      const same = Object.values(mats).find((m) => m.key === key);
+      if (same) return same.id;
+      const id = materialIdOf(key);
+      if (mats[id]) return id;
+      backend
+        .set(p('materials', id), {
+          name: str(data.name, 300),
+          key,
+          unit: cleanUnit(data.unit || 'un'),
+          category: str(data.category, 80),
+          budgets: {},
+          prices: {},
+          ...meta(true),
+        })
+        .catch(fail('adicionar à lista geral'));
+      return id;
+    },
+
+    updateMaterial(id, patch) {
+      const out = {};
+      if ('unit' in patch) out.unit = cleanUnit(patch.unit);
+      if ('category' in patch) out.category = str(patch.category, 80);
+      if ('notes' in patch) out.notes = str(patch.notes, 2000);
+      if ('name' in patch) {
+        out.name = str(patch.name, 300) || 'Sem nome';
+        out.key = materialKey(out.name);
+      }
+      return backend.update(p('materials', id), { ...out, ...meta(false) }).catch(fail('salvar o material'));
+    },
+
+    deleteMaterial(id) {
+      const m = store.get().materials[id];
+      if (!m) return () => {};
+      backend.del(p('materials', id)).catch(fail('excluir da lista geral'));
+      return () => restore([[p('materials', id), withoutId(m)]]);
+    },
+
+    /** Inclui materiais da lista geral num orçamento existente. */
+    addMaterialsToBudget(budgetId, materialIds) {
+      const mats = store.get().materials;
+      const list = materialIds
+        .map((id) => mats[id])
+        .filter(Boolean)
+        .map((m) => ({ name: m.name, unit: m.unit || 'un', category: m.category || '', qty: m.lastQty || 1 }));
+      const done = actions.addItems(list, budgetId);
+      // o orçamento de destino não está aberto: atualiza o resumo dele na lista
+      if (budgetId !== active()) done.then(() => actions.refreshSummary(budgetId)).catch(() => {});
+      return done;
+    },
+
+    /* ----- fornecedores ----- */
     addSupplier(data) {
       const id = backend.newId(`${base}/suppliers`);
       const doc = {
@@ -304,6 +667,7 @@ export function openBoard({ backend, boardId, getMe, onError }) {
         email: '',
         url: '',
         address: '',
+        sector: '',
         leadTime: '',
         orderAdvance: '',
         payment: '',
@@ -317,71 +681,44 @@ export function openBoard({ backend, boardId, getMe, onError }) {
         ...cleanSupplier(data),
         ...meta(true),
       };
-      backend.set(p('suppliers', id), doc).catch(fail('cadastrar a loja'));
+      backend.set(p('suppliers', id), doc).catch(fail('cadastrar o fornecedor'));
       return id;
     },
 
     updateSupplier(id, patch) {
-      return backend.update(p('suppliers', id), { ...cleanSupplier(patch), ...meta(false) }).catch(fail('salvar a loja'));
+      return backend.update(p('suppliers', id), { ...cleanSupplier(patch), ...meta(false) }).catch(fail('salvar o fornecedor'));
     },
 
-    /** Exclui a loja, as cotações dela e as escolhas que apontavam para ela. */
+    /** Exclui o fornecedor, as cotações dele no orçamento aberto e as escolhas que apontavam para ele. */
     deleteSupplier(id) {
+      const B = active();
       const s = store.get();
       const sup = s.suppliers[id];
       if (!sup) return () => {};
-      const qs = Object.values(s.quotes).filter((q) => q.supplierId === id);
-      const its = Object.values(s.items).filter((it) => it.decision === id);
+      const qs = B ? Object.values(s.quotes).filter((q) => q.supplierId === id) : [];
+      const its = B ? Object.values(s.items).filter((it) => it.decision === id) : [];
       backend
         .batch([
           { op: 'del', path: p('suppliers', id) },
-          ...qs.map((q) => ({ op: 'del', path: p('quotes', q.id) })),
-          ...its.map((it) => ({ op: 'update', path: p('items', it.id), data: { decision: null, ...meta(false) } })),
+          ...qs.map((q) => ({ op: 'del', path: qp(B, q.id) })),
+          ...its.map((it) => ({ op: 'update', path: ip(B, it.id), data: { decision: null, ...meta(false) } })),
         ])
-        .catch(fail('excluir a loja'));
+        .catch(fail('excluir o fornecedor'));
       return () =>
         backend
           .batch([
             { op: 'set', path: p('suppliers', id), data: withoutId(sup) },
-            ...qs.map((q) => ({ op: 'set', path: p('quotes', q.id), data: withoutId(q) })),
-            ...its.map((it) => ({ op: 'update', path: p('items', it.id), data: { decision: id } })),
+            ...qs.map((q) => ({ op: 'set', path: qp(B, q.id), data: withoutId(q) })),
+            ...its.map((it) => ({ op: 'update', path: ip(B, it.id), data: { decision: id } })),
           ])
           .catch(fail('desfazer'));
-    },
-
-    setDecision(itemId, supplierId) {
-      return backend.update(p('items', itemId), { decision: supplierId || null, ...meta(false) }).catch(fail('salvar a escolha'));
-    },
-
-    setBought(itemId, bought) {
-      return backend.update(p('items', itemId), { bought: !!bought, ...meta(false) }).catch(fail('salvar'));
-    },
-
-    /** Aplica várias escolhas de uma vez ({ itemId: supplierId }). Devolve "desfazer". */
-    applyAssignment(assignment) {
-      const s = store.get();
-      const prev = {};
-      const ops = [];
-      for (const [itemId, supplierId] of Object.entries(assignment)) {
-        const it = s.items[itemId];
-        if (!it || it.decision === supplierId) continue;
-        prev[itemId] = it.decision || null;
-        ops.push({ op: 'update', path: p('items', itemId), data: { decision: supplierId || null, ...meta(false) } });
-      }
-      if (ops.length) backend.batch(ops).catch(fail('aplicar o plano'));
-      return {
-        changed: ops.length,
-        undo: () =>
-          backend
-            .batch(Object.entries(prev).map(([itemId, d]) => ({ op: 'update', path: p('items', itemId), data: { decision: d } })))
-            .catch(fail('desfazer')),
-      };
     },
   };
 
   const dispose = () => {
     disposed = true;
     unsubs.forEach((u) => u());
+    budgetUnsubs.forEach((u) => u());
     clearInterval(beatTimer);
     clearTimeout(flashTimer);
     document.removeEventListener('visibilitychange', onVisible);
