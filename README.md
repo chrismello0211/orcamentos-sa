@@ -5,6 +5,12 @@ App web para cotar materiais em equipe. Cada **orçamento** tem um nome (ex.: "O
 - **Site:** https://chrismello0211.github.io/orcamentos-sa/
 - **Banco de dados:** Firebase, projeto `orcamentos-sa` (Firestore em São Paulo, login anônimo)
 
+## Página inicial e vários quadros
+
+O endereço do site (`https://chrismello0211.github.io/orcamentos-sa/`) é público: qualquer pessoa pode criar o próprio quadro, sem cadastro, com senha opcional já na criação. Essa página **nunca abre nem mostra o quadro de ninguém**. Ela lista apenas os quadros já abertos *naquele aparelho* ("Neste aparelho", guardado só no navegador), com a opção de tirar um quadro da lista. No app instalado na tela inicial, o endereço abre direto o último quadro usado.
+
+Dentro de um quadro, menu ⋯ → *Tirar este quadro deste aparelho* (útil num aparelho emprestado): sai da lista e, se o quadro tiver senha, ela volta a ser pedida ali. Nada é apagado.
+
 ## Como funciona o acesso
 
 Cada quadro tem um endereço próprio, `.../orcamentos-sa/#/<id-secreto>`, e cada orçamento dentro dele também (`#/<id-secreto>/o/<orçamento>`), para mandar o link que já abre direto nele. Quem tem o link vê e edita, sem cadastro. O id é longo e aleatório, e as regras do Firestore (`firestore.rules`) não deixam listar quadros, então sem o link não há como chegar aos dados. Na primeira visita, cada pessoa informa o nome, que fica guardado no aparelho e aparece em "quem cotou o quê".
@@ -36,7 +42,7 @@ npm test          # testes da lógica (preços, lista colada, combinações de l
 npm run build     # gera dist/
 ```
 
-Para testar sem Firebase, sirva `dist/` e abra com `?local` na URL (ex.: `http://localhost:8765/?local`). Nesse modo os dados ficam no navegador, as abas sincronizam entre si e as regras da senha são imitadas. Os testes de ponta a ponta em `scripts/` (Playwright) usam esse modo: `e2e-budgets.py` (orçamentos, lista geral, fornecedores, exportações e migração), `e2e-security.py` (senha, responsável, versão nova), `e2e-pwa.py` (instalação, sem internet, abrir pelo link), `shots-devices.py` (capturas em celulares e tablets), `e2e.py`, `e2e-approvals.py`, `sync-test.py` e `first-visit.py`.
+Para testar sem Firebase, sirva `dist/` e abra com `?local` na URL (ex.: `http://localhost:8765/?local`). Nesse modo os dados ficam no navegador, as abas sincronizam entre si e as regras da senha são imitadas. Os testes de ponta a ponta em `scripts/` (Playwright) usam esse modo: `e2e-budgets.py` (orçamentos, lista geral, fornecedores, exportações e migração), `e2e-security.py` (senha, responsável, versão nova), `e2e-pwa.py` (instalação, sem internet, abrir pelo link), `e2e-start.py` (página inicial, quadros do aparelho, criar com senha), `shots-devices.py` (capturas em celulares e tablets), `e2e.py`, `e2e-approvals.py`, `sync-test.py` e `first-visit.py`.
 
 ### Publicar uma nova versão
 

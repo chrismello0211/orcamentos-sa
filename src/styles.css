@@ -3882,6 +3882,201 @@ body {
   padding-top: env(safe-area-inset-top);
 }
 
+/* ---------- página inicial pública ---------- */
+.start {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--desk);
+}
+.start__top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 22px 24px 0;
+}
+.start__brand {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.start__main {
+  display: grid;
+  gap: 16px;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 28px 24px 64px;
+}
+.start__hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(280px, 0.9fr);
+  align-items: center;
+  gap: 40px;
+  padding: 8px 0 24px;
+}
+.start__title {
+  margin: 0;
+  max-width: 15ch;
+  font-size: clamp(30px, 4.4vw, 46px);
+  font-weight: 750;
+  line-height: 1.06;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.start__lede {
+  max-width: 54ch;
+  margin: 16px 0 0;
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+.start__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+}
+.start__note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 52ch;
+  margin: 18px 0 0;
+  font-size: 14px;
+  color: var(--ink-3);
+}
+.start__note > .icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--ok);
+}
+.start__card {
+  padding: 20px 22px;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+.start__card .h3 {
+  margin: 0;
+}
+.start__hint {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  color: var(--ink-3);
+}
+.start__link {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.start__link .input {
+  flex: 1;
+  min-width: 0;
+}
+.myboards {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.myboard {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-top: 1px solid var(--line-2);
+}
+.myboard:first-child {
+  border-top: 0;
+}
+.myboard__open {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 4px;
+  color: inherit;
+  text-decoration: none;
+}
+.myboard__open:hover .myboard__name {
+  color: var(--pen);
+}
+.myboard__name {
+  overflow: hidden;
+  font-size: 15.5px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.myboard__when {
+  flex: none;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+
+/* a folha de cotação de exemplo (o que o app faz, num olhar) */
+.qsheet {
+  margin: 0;
+  padding: 18px 20px 16px;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 18px 40px -24px rgba(24, 33, 58, 0.35);
+  transform: rotate(1.2deg);
+  font-size: 15px;
+}
+.qsheet__head,
+.qsheet__row,
+.qsheet__foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.qsheet__head {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 700;
+}
+.qsheet__head .num {
+  font-weight: 500;
+  color: var(--ink-3);
+}
+.qsheet__row {
+  padding: 9px 0;
+  border-bottom: 1px dashed var(--line);
+  color: var(--ink-2);
+}
+.qsheet__row .num {
+  color: var(--ink);
+  font-weight: 600;
+}
+.qsheet__row--soft {
+  font-size: 13.5px;
+  color: var(--ink-3);
+}
+.qsheet__ok {
+  font-weight: 650;
+  color: var(--ok);
+}
+.qsheet__foot {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--pen-soft);
+  font-size: 14px;
+  color: var(--pen);
+}
+.qsheet__foot strong {
+  font-weight: 700;
+}
+.landing__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* ---------- Celular ---------- */
 @media (max-width: 760px) {
   body {
@@ -4546,5 +4741,32 @@ body {
   }
   .grow > :nth-child(5) {
     grid-area: best;
+  }
+}
+
+@media (max-width: 760px) {
+  .start__top {
+    padding: 16px 16px 0;
+  }
+  .start__main {
+    padding: 18px 16px 48px;
+  }
+  .start__hero {
+    grid-template-columns: 1fr;
+    gap: 26px;
+    padding-bottom: 8px;
+  }
+  .start__lede {
+    font-size: 16px;
+  }
+  .start__actions .btn {
+    flex: 1;
+    justify-content: center;
+  }
+  .qsheet {
+    transform: none;
+  }
+  .start__card {
+    padding: 16px;
   }
 }

@@ -32,6 +32,29 @@ export function normalizePassword(pw) {
 export function passwordKey(boardId, pw) {
   return sha256hex(`orc-senha|${boardId}|${normalizePassword(pw)}`);
 }
+
+/** Gravações que criam/trocam a senha e já deixam este aparelho dentro. */
+async function lockOps(backend, boardId, pw, v, by) {
+  const base = `boards/${boardId}`;
+  const key = await passwordKey(boardId, pw);
+  const hash = await sha256hex(key);
+  const t = backend.now();
+  return [
+    { op: 'set', path: `${base}/private/lock`, data: { hash, v, createdAt: t, createdBy: by, updatedAt: t, updatedBy: by } },
+    { op: 'update', path: base, data: { lockV: v, lockSeq: v, lockBy: by, lockAt: t, updatedAt: t, updatedBy: by } },
+    { op: 'set', path: `${base}/members/${backend.uid()}`, data: { v, key, name: by, at: t } },
+  ];
+}
+
+/** Tira o quadro deste aparelho: se tiver senha, ela volta a ser pedida aqui. Não apaga nada do quadro. */
+export async function forgetBoard(backend, boardId) {
+  try {
+    await backend.ready;
+    await backend.del(`boards/${boardId}/members/${backend.uid()}`);
+  } catch {
+    /* sem conexão ou sem senha: só sai da lista do aparelho */
+  }
+}
 export { sha256hex };
 
 export function randomId(len = 22) {
@@ -503,19 +526,19 @@ export function openBoard({ backend, boardId, getMe, onError }) {
     async setPassword(pw) {
       const b = store.get().board || {};
       const v = Math.max(b.lockSeq || 0, b.lockV || 0) + 1;
-      const key = await passwordKey(boardId, pw);
-      const hash = await sha256hex(key);
+      const ops = await lockOps(backend, boardId, pw, v, str(getMe()?.name, 60));
       memberV = v; // evita pedir a senha para quem acabou de criar
       try {
-        await backend.batch([
-          { op: 'set', path: `${base}/private/lock`, data: { hash, v, ...meta(true) } },
-          { op: 'update', path: base, data: { lockV: v, lockSeq: v, lockBy: str(getMe()?.name, 60), lockAt: backend.now(), ...meta(false) } },
-          { op: 'set', path: `${base}/members/${backend.uid()}`, data: { v, key, name: str(getMe()?.name, 60), at: backend.now() } },
-        ]);
+        await backend.batch(ops);
       } catch (err) {
         memberV = b.lockV || 0;
         throw err;
       }
+    },
+    /** Tira o quadro deste aparelho (a senha volta a ser pedida aqui). */
+    forgetDevice() {
+      memberV = 0;
+      return forgetBoard(backend, boardId);
     },
     /** Tira a senha: o link volta a bastar. */
     removePassword() {
@@ -907,7 +930,7 @@ export function onlinePeople(presence, myName, now = Date.now()) {
   return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 }
 
-export async function createBoard(backend, { title, by }) {
+export async function createBoard(backend, { title, by, password }) {
   await backend.ready;
   const id = randomId(22);
   const t = backend.now();
@@ -916,10 +939,13 @@ export async function createBoard(backend, { title, by }) {
     extraOrderCost: 0,
     targetQuotes: 2,
     tolerancePct: 10,
+    appMin: APP_SCHEMA,
     createdAt: t,
     createdBy: str(by, 60),
     updatedAt: t,
     updatedBy: str(by, 60),
   });
+  // senha já na criação (opcional): quem cria fica dentro
+  if (normalizePassword(password)) await backend.batch(await lockOps(backend, id, password, 1, str(by, 60)));
   return id;
 }

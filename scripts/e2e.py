@@ -60,9 +60,13 @@ with sync_playwright() as p:
     pg.goto(BASE + '#/novo')
     pg.evaluate('localStorage.clear()')
     pg.goto(BASE + '#/novo')
+    pg.fill('.landing__form input >> nth=0', 'Orçamentos SA')
     pg.fill('.landing__form input >> nth=1', 'Priscila')
     pg.click('.landing__form .btn')
     pg.wait_for_selector('.empty__title')
+    pg.wait_for_selector('.dialog__title')  # aviso "Seu quadro está pronto"
+    pg.keyboard.press('Escape')
+    pg.wait_for_selector('.dialog', state='detached')
 
     # orçamento novo, já abrindo o colar lista
     pg.click('.empty .btn--primary')

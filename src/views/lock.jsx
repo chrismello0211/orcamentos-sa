@@ -8,7 +8,7 @@ import { Lock, LockOpen, Eye, EyeOff, LoaderCircle } from 'lucide';
 
 const MIN = 4;
 
-function PasswordInput({ id, value, onInput, autoFocus, placeholder, autoComplete = 'current-password', label }) {
+export function PasswordInput({ id, value, onInput, autoFocus, placeholder, autoComplete = 'current-password', label }) {
   const [show, setShow] = useState(false);
   return (
     <span class="pass">

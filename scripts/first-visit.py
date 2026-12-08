@@ -10,9 +10,13 @@ with sync_playwright() as p:
     pg.goto(BASE + '#/novo')
     pg.evaluate('localStorage.clear()')
     pg.goto(BASE + '#/novo')
+    pg.fill('.landing__form input >> nth=0', 'Orçamentos SA')
     pg.fill('.landing__form input >> nth=1', 'Christopher')
     pg.click('.landing__form .btn')
     pg.wait_for_selector('.empty__title')
+    pg.wait_for_selector('.dialog__title')  # aviso "Seu quadro está pronto"
+    pg.keyboard.press('Escape')
+    pg.wait_for_selector('.dialog', state='detached')
     board = pg.url.split('#/')[1].split('/')[0]
     # simula alguém que só recebeu o link: aparelho sem nome guardado
     pg.evaluate("localStorage.setItem('orc:me', 'null')")

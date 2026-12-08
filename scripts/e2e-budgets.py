@@ -71,9 +71,13 @@ with sync_playwright() as p:
     pg.goto(BASE + '#/novo')
     pg.evaluate('localStorage.clear()')
     pg.goto(BASE + '#/novo')
+    pg.fill('.landing__form input >> nth=0', 'Orçamentos SA')
     pg.fill('.landing__form input >> nth=1', 'Priscila')
     pg.click('.landing__form .btn')
     pg.wait_for_selector('.empty__title')
+    pg.wait_for_selector('.dialog__title')  # aviso "Seu quadro está pronto"
+    pg.keyboard.press('Escape')
+    pg.wait_for_selector('.dialog', state='detached')
     print('vazio:', pg.inner_text('.empty__title'))
     pg.screenshot(path=f'{SHOTS}/01-sem-orcamentos.png')
     board = pg.url.split('#/')[1].split('/')[0]
@@ -260,6 +264,9 @@ with sync_playwright() as p:
     pg.fill('.landing__form input >> nth=0', 'Quadro antigo')
     pg.click('.landing__form .btn')
     pg.wait_for_selector('.empty__title')
+    pg.wait_for_selector('.dialog__title')  # aviso "Seu quadro está pronto"
+    pg.keyboard.press('Escape')
+    pg.wait_for_selector('.dialog', state='detached')
     old = pg.url.split('#/')[1].split('/')[0]
     pg.evaluate(
         """(board) => {

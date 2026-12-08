@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { BoardCtx, useBoard, useDerived, useWorkspace, explainError } from './ctx.js';
 import { createStore, useStore } from './data/store.js';
-import { openBoard, createBoard, onlinePeople } from './data/session.js';
+import { openBoard, createBoard, forgetBoard, onlinePeople } from './data/session.js';
 import { firestoreBackend } from './data/backend-firestore.js';
 import { localBackend } from './data/backend-local.js';
-import { Icon, Toasts, ConfirmHost, Dialog, Menu, Avatar, TextField, toast, colorFor, useNow } from './ui/kit.jsx';
-import { normalize } from './lib/format.js';
+import { Icon, Toasts, ConfirmHost, Dialog, Menu, Avatar, TextField, toast, colorFor, useNow, confirmAction } from './ui/kit.jsx';
+import { normalize, relTime } from './lib/format.js';
 import { PasteDialog } from './views/materials.jsx';
 import { ItemDrawer } from './views/item-drawer.jsx';
 import { SuppliersView, SupplierDrawer } from './views/suppliers.jsx';
@@ -13,11 +13,12 @@ import { BudgetsView, BudgetScreen, NewBudgetDialog } from './views/budgets.jsx'
 import { GeneralView, MaterialDrawer, AddToBudgetDialog } from './views/general.jsx';
 import { exportExcel, exportGeneral } from './lib/export-lazy.js';
 import { tabHref, budgetHref } from './routes.js';
-import { LockScreen, PasswordDialog } from './views/lock.jsx';
+import { LockScreen, PasswordDialog, PasswordInput } from './views/lock.jsx';
+import { myBoards } from './lib/myboards.js';
 import { InstallDialog, startInstall } from './views/install.jsx';
 import { isStandalone, setBoardManifest } from './lib/pwa.js';
 import { watchForUpdates, setFlush, safeReload, freshReload } from './lib/update.js';
-import { Share2, Ellipsis, FileSpreadsheet, ClipboardPaste, UserPen, SquarePen, Copy, MessageCircle, CloudOff, Check, LoaderCircle, Tag, RefreshCw, Lock, KeyRound, Sparkles, Download, Link2 } from 'lucide';
+import { Share2, Ellipsis, FileSpreadsheet, ClipboardPaste, UserPen, Copy, MessageCircle, CloudOff, Check, LoaderCircle, Tag, RefreshCw, Lock, KeyRound, Sparkles, Download, Link2, LayoutGrid, LogOut, Plus, X, ShieldCheck, ArrowLeft } from 'lucide';
 
 const TABS = [
   ['orcamentos', 'Orçamentos'],
@@ -74,22 +75,6 @@ function saveMe(name) {
   }
   return me;
 }
-const lastBoard = {
-  get: () => {
-    try {
-      return localStorage.getItem('orc:lastBoard');
-    } catch {
-      return null;
-    }
-  },
-  set: (id) => {
-    try {
-      localStorage.setItem('orc:lastBoard', id);
-    } catch {
-      /* ignore */
-    }
-  },
-};
 
 let backendSingleton = null;
 function getBackend() {
@@ -100,18 +85,20 @@ function getBackend() {
 export function App() {
   const route = useRoute();
   useEffect(() => {
-    if (!route.boardId && !route.landing) {
-      const last = lastBoard.get();
-      if (last) location.replace(`#/${last}`);
+    // No navegador, o endereço do site nunca abre um quadro sozinho (privacidade). No app
+    // instalado na tela inicial, que é pessoal, abre o último quadro usado.
+    if (!route.boardId && !route.landing && isStandalone()) {
+      const last = myBoards.list()[0];
+      if (last) location.replace(`#/${last.id}`);
     }
   }, [route.boardId, route.landing]);
-  if (!route.boardId) return route.landing ? <Landing /> : <OpenBoard />;
+  if (!route.boardId) return route.landing ? <Landing /> : <Start />;
   return <BoardScreen key={route.boardId} route={route} />;
 }
 
-/* ---------- tela inicial sem quadro: abrir pelo link recebido ----------
-   Aparece em quem abre o endereço do site sem o link do quadro (e no app instalado no iPhone,
-   que guarda os dados à parte, caso ainda não saiba qual quadro abrir). */
+/* ---------- página inicial (endereço público do site) ----------
+   Não mostra nem abre quadro de ninguém: quem chega cria o próprio quadro ou abre o link que
+   recebeu. "Neste aparelho" lista só os quadros já abertos aqui (guardado só no aparelho). */
 function hashFromLink(text) {
   const t = String(text || '').trim();
   const m = /#\/([A-Za-z0-9]{20,40}(?:\/[A-Za-z0-9/-]*)?)/.exec(t);
@@ -120,10 +107,39 @@ function hashFromLink(text) {
   return null;
 }
 
-function OpenBoard() {
+function QuoteSheet() {
+  return (
+    <figure class="qsheet" aria-hidden="true">
+      <div class="qsheet__head">
+        <span>Cimento CP-II 50 kg</span>
+        <span class="num">10 sacos</span>
+      </div>
+      <div class="qsheet__row">
+        <span>Depósito Central</span>
+        <span class="num">R$ 34,90</span>
+      </div>
+      <div class="qsheet__row">
+        <span>Casa de Materiais</span>
+        <span class="num">
+          <span class="marker">R$ 32,50</span>
+        </span>
+      </div>
+      <div class="qsheet__row qsheet__row--soft">
+        <span>Aprovado: R$ 350,00</span>
+        <span class="qsheet__ok">dentro</span>
+      </div>
+      <div class="qsheet__foot">
+        <span>Onde comprar</span>
+        <strong>Casa de Materiais</strong>
+      </div>
+    </figure>
+  );
+}
+
+function Start() {
+  const [boards, setBoards] = useState(() => myBoards.list());
   const [link, setLink] = useState('');
   const [error, setError] = useState('');
-  const last = lastBoard.get();
   useEffect(() => {
     document.title = 'Orçamentos';
   }, []);
@@ -136,17 +152,74 @@ function OpenBoard() {
     }
     location.hash = hash;
   };
+  const forget = async (b) => {
+    const ok = await confirmAction({
+      title: `Tirar “${b.title || 'este quadro'}” deste aparelho?`,
+      message: 'Ele sai da lista deste aparelho e, se tiver senha, ela volta a ser pedida aqui. O quadro continua igual para quem tem o link; nada é apagado.',
+      confirm: 'Tirar deste aparelho',
+    });
+    if (!ok) return;
+    myBoards.forget(b.id);
+    setBoards(myBoards.list());
+    forgetBoard(getBackend(), b.id);
+  };
   return (
-    <div class="landing">
-      <div class="landing__card">
-        <span class="brand__mark brand__mark--lg" aria-hidden="true">
-          <Icon i={Tag} size={26} />
+    <div class="start">
+      <header class="start__top">
+        <span class="brand__mark" aria-hidden="true">
+          <Icon i={Tag} size={20} />
         </span>
-        <h1 class="landing__title">Orçamentos</h1>
-        <p class="landing__lede">O quadro abre pelo link que você recebeu. Toque no link na conversa, ou copie e cole aqui:</p>
-        <form class="landing__form" onSubmit={open}>
-          <label class="field">
-            <span class="field__label">Link do quadro</span>
+        <span class="start__brand">Orçamentos</span>
+      </header>
+      <main class="start__main">
+        {boards.length > 0 && (
+          <section class="start__card" aria-labelledby="neste-aparelho">
+            <h2 id="neste-aparelho" class="h3">
+              Neste aparelho
+            </h2>
+            <ul class="myboards">
+              {boards.map((b) => (
+                <li key={b.id} class="myboard">
+                  <a class="myboard__open" href={`#/${b.id}`}>
+                    <span class="myboard__name">{b.title || 'Quadro'}</span>
+                    {b.at > 0 && <span class="myboard__when">aberto {relTime(b.at)}</span>}
+                  </a>
+                  <button class="icon-btn icon-btn--sm" aria-label={`Tirar ${b.title || 'este quadro'} deste aparelho`} title="Tirar deste aparelho" onClick={() => forget(b)}>
+                    <Icon i={X} size={15} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <p class="start__hint">Esta lista existe só neste aparelho. Tirar um quadro daqui não apaga nada dele.</p>
+          </section>
+        )}
+
+        <section class="start__hero">
+          <div class="start__copy">
+            <h1 class="start__title">Cotação de material em equipe, sem planilha</h1>
+            <p class="start__lede">
+              Cada pessoa registra o preço que encontrou em cada loja. O app marca o menor preço, confere o valor aprovado e mostra onde vale a pena comprar, já com o frete. Tudo atualiza na hora, no computador e no celular.
+            </p>
+            <div class="start__actions">
+              <a class="btn btn--primary btn--lg" href="#/novo">
+                <Icon i={Plus} />
+                Criar meu quadro
+              </a>
+            </div>
+            <p class="start__note">
+              <Icon i={ShieldCheck} size={17} />
+              <span>Grátis e sem cadastro. Cada quadro é separado e não aparece em lugar nenhum: só entra quem tem o link dele (e a senha, se você criar uma).</span>
+            </p>
+          </div>
+          <QuoteSheet />
+        </section>
+
+        <section class="start__card" aria-labelledby="recebi-link">
+          <h2 id="recebi-link" class="h3">
+            Recebeu o link de um quadro?
+          </h2>
+          <p class="start__hint">Toque no link na conversa. Se ele estiver copiado, cole aqui:</p>
+          <form class="start__link" onSubmit={open}>
             <input
               class="input"
               value={link}
@@ -154,7 +227,8 @@ function OpenBoard() {
               autoCapitalize="off"
               autoCorrect="off"
               spellcheck={false}
-              placeholder="https://…/orcamentos-sa/#/…"
+              placeholder="Cole o link do quadro"
+              aria-label="Link do quadro"
               onInput={(e) => (setLink(e.currentTarget.value), setError(''))}
               onPaste={(e) => {
                 const text = e.clipboardData?.getData('text');
@@ -166,26 +240,19 @@ function OpenBoard() {
                 }
               }}
             />
-          </label>
+            <button class="btn" disabled={!link.trim()}>
+              <Icon i={Link2} size={17} />
+              Abrir
+            </button>
+          </form>
           {error && (
             <p class="lockcard__error" role="alert">
               {error}
             </p>
           )}
-          <button class="btn btn--primary btn--lg" disabled={!link.trim()}>
-            <Icon i={Link2} />
-            Abrir quadro
-          </button>
-        </form>
-        {last && (
-          <a class="linklike landing__back" href={`#/${last}`}>
-            Voltar para o último quadro aberto
-          </a>
-        )}
-        <p class="landing__foot">
-          Vai começar do zero? <a href="#/novo">Criar um quadro novo</a>
-        </p>
-      </div>
+        </section>
+      </main>
+      <ConfirmHost />
       <Toasts />
     </div>
   );
@@ -194,20 +261,27 @@ function OpenBoard() {
 /* ---------- criar quadro ---------- */
 function Landing() {
   const me = loadMe();
-  const [title, setTitle] = useState('Orçamentos SA');
+  const [title, setTitle] = useState('');
   const [name, setName] = useState(me?.name || '');
+  const [pw, setPw] = useState('');
   const [busy, setBusy] = useState(false);
-  const last = lastBoard.get();
   useEffect(() => {
-    document.title = 'Orçamentos';
+    document.title = 'Criar quadro | Orçamentos';
   }, []);
+  const pwShort = pw.trim().length > 0 && pw.trim().length < 4;
   const submit = async (e) => {
     e.preventDefault();
-    if (!title.trim() || !name.trim()) return;
+    if (!title.trim() || !name.trim() || pwShort) return;
     setBusy(true);
     try {
       saveMe(name);
-      const id = await createBoard(getBackend(), { title, by: name });
+      const id = await createBoard(getBackend(), { title, by: name, password: pw });
+      myBoards.touch(id, title.trim());
+      try {
+        sessionStorage.setItem('orc:welcome', id);
+      } catch {
+        /* ignore */
+      }
       location.hash = `#/${id}`;
     } catch (err) {
       console.error(err);
@@ -221,27 +295,32 @@ function Landing() {
         <span class="brand__mark brand__mark--lg" aria-hidden="true">
           <Icon i={Tag} size={26} />
         </span>
-        <h1 class="landing__title">Orçamentos</h1>
-        <p class="landing__lede">Cotações de materiais num lugar só, atualizadas na hora para todo mundo. Cada uma registra os preços que encontrou e vocês decidem juntas onde comprar.</p>
+        <h1 class="landing__title">Criar quadro</h1>
+        <p class="landing__lede">Um quadro é o espaço da sua equipe: orçamentos, lista de materiais, fornecedores e cotações. Ele é só de vocês; depois é só mandar o link para quem vai participar.</p>
         <form class="landing__form" onSubmit={submit}>
           <label class="field">
             <span class="field__label">Nome do quadro</span>
-            <input class="input" value={title} maxLength={120} onInput={(e) => setTitle(e.currentTarget.value)} />
+            <input class="input" value={title} maxLength={120} placeholder="Ex.: Compras da obra, Suprimentos da loja" data-autofocus onInput={(e) => setTitle(e.currentTarget.value)} />
           </label>
           <label class="field">
             <span class="field__label">Seu nome</span>
-            <input class="input" value={name} maxLength={60} placeholder="Como as outras vão ver você" onInput={(e) => setName(e.currentTarget.value)} />
+            <input class="input" value={name} maxLength={60} placeholder="Como os outros vão ver você" onInput={(e) => setName(e.currentTarget.value)} />
           </label>
-          <button class="btn btn--primary btn--lg" disabled={busy || !title.trim() || !name.trim()}>
+          <label class="field">
+            <span class="field__label">Senha do quadro (opcional)</span>
+            <PasswordInput id="new-board-pw" value={pw} onInput={setPw} autoComplete="new-password" label="Senha do quadro" />
+            <span class={`field__hint ${pwShort ? 'is-bad' : ''}`}>
+              Com senha, o link sozinho não abre o quadro. Pelo menos 4 caracteres. Dá para criar, trocar ou tirar depois, no menu ⋯.
+            </span>
+          </label>
+          <button class="btn btn--primary btn--lg" disabled={busy || !title.trim() || !name.trim() || pwShort}>
             {busy ? 'Criando…' : 'Criar quadro'}
           </button>
         </form>
-        {last && (
-          <a class="linklike landing__back" href={`#/${last}`}>
-            Voltar para o último quadro aberto
-          </a>
-        )}
-        <p class="landing__foot">Recebeu um link? Abra o link direto: ele já leva para o quadro certo.</p>
+        <a class="linklike landing__back" href="#/">
+          <Icon i={ArrowLeft} size={15} />
+          Voltar
+        </a>
       </div>
       <Toasts />
     </div>
@@ -339,8 +418,18 @@ function BoardScreen({ route }) {
   const title = useStore(session.store, (s) => s.board?.title);
   const budgetName = useStore(session.store, (s) => (s.budgetId ? s.budgets[s.budgetId]?.name : null));
   useEffect(() => {
-    if (status === 'ready') lastBoard.set(boardId);
-  }, [status]);
+    if (status !== 'ready') return;
+    myBoards.touch(boardId, title);
+    // quadro recém-criado: já mostra o link para mandar a quem vai participar
+    try {
+      if (sessionStorage.getItem('orc:welcome') === boardId) {
+        sessionStorage.removeItem('orc:welcome');
+        setTimeout(() => ui.set({ share: 'welcome' }), 400);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [status, title]);
   // instalar como app a partir deste quadro: o ícone abre direto nele
   useEffect(() => {
     setBoardManifest(boardId, title);
@@ -517,6 +606,19 @@ function Header() {
   const w = useWorkspace();
   const d = useDerived();
   const inBudget = route.view === 'budget';
+  // para quem usou o quadro num aparelho de outra pessoa (ou não quer mais vê-lo aqui)
+  const leave = async () => {
+    const locked = (w.board?.lockV || 0) > 0;
+    const ok = await confirmAction({
+      title: 'Tirar este quadro deste aparelho?',
+      message: `Ele sai da lista deste aparelho${locked ? ' e a senha volta a ser pedida aqui' : ''}. O quadro continua igual para todo mundo; nada é apagado. Para voltar, é só abrir o link de novo.`,
+      confirm: 'Tirar deste aparelho',
+    });
+    if (!ok) return;
+    await session.actions.forgetDevice();
+    myBoards.forget(boardId);
+    location.hash = '#/';
+  };
   const exportNow = async () => {
     try {
       if (inBudget && d.budget) await exportExcel(d, `${w.board?.title || 'Orçamentos'} - ${d.budget.name}`);
@@ -570,7 +672,9 @@ function Header() {
               ...(isStandalone() ? [] : [{ label: 'Instalar o app no aparelho', icon: Download, onClick: () => startInstall(ui) }]),
               { label: (w.board?.lockV || 0) > 0 ? 'Senha do quadro (trocar ou tirar)' : 'Criar senha do quadro', icon: KeyRound, onClick: () => ui.set({ password: true }) },
               { label: me ? `Trocar meu nome (${me.name})` : 'Informar meu nome', icon: UserPen, onClick: () => ui.set({ name: true }) },
-              { label: 'Criar outro quadro', icon: SquarePen, onClick: () => (location.hash = '#/novo') },
+              '-',
+              { label: 'Meus quadros e criar outro', icon: LayoutGrid, onClick: () => (location.hash = '#/') },
+              { label: 'Tirar este quadro deste aparelho', icon: LogOut, onClick: leave },
             ]}
           />
         </div>
@@ -671,7 +775,12 @@ function ShareDialog() {
     }
   };
   return (
-    <Dialog open={open} onClose={() => ui.set({ share: false })} title="Compartilhar" size="md">
+    <Dialog open={open} onClose={() => ui.set({ share: false })} title={open === 'welcome' ? 'Seu quadro está pronto' : 'Compartilhar'} size="md">
+      {open === 'welcome' && (
+        <p class="dialog__text">
+          Este é o link do quadro. Mande só para quem vai participar: quem tiver o link entra{(w.board?.lockV || 0) > 0 ? ' com a senha' : ''}. Neste aparelho ele também fica na lista da página inicial.
+        </p>
+      )}
       {(w.board?.lockV || 0) > 0 ? (
         <p class="dialog__text share-lock">
           <Icon i={Lock} size={16} />

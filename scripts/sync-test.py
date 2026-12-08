@@ -11,9 +11,13 @@ with sync_playwright() as p:
     a.goto(BASE + '#/novo')
     a.evaluate('localStorage.clear(); sessionStorage.clear()')
     a.goto(BASE + '#/novo')
+    a.fill('.landing__form input >> nth=0', 'Orçamentos SA')
     a.fill('.landing__form input >> nth=1', 'Priscila')
     a.click('.landing__form .btn')
     a.wait_for_selector('.empty__title')
+    a.wait_for_selector('.dialog__title')  # aviso "Seu quadro está pronto"
+    a.keyboard.press('Escape')
+    a.wait_for_selector('.dialog', state='detached')
     board = a.url.split('#/')[1].split('/')[0]
 
     # segunda pessoa (outra aba, outro "aparelho"), já na lista de orçamentos

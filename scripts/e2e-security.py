@@ -44,9 +44,13 @@ with sync_playwright() as p:
     a.goto(BASE + '#/novo')
     a.evaluate('localStorage.clear()')
     a.goto(BASE + '#/novo')
+    a.fill('.landing__form input >> nth=0', 'Orçamentos SA')
     a.fill('.landing__form input >> nth=1', 'Priscila')
     a.click('.landing__form .btn')
     a.wait_for_selector('.empty__title')
+    a.wait_for_selector('.dialog__title')  # aviso "Seu quadro está pronto"
+    a.keyboard.press('Escape')
+    a.wait_for_selector('.dialog', state='detached')
     board = a.url.split('#/')[1].split('/')[0]
     state = a.evaluate('JSON.stringify(Object.fromEntries(Object.entries(localStorage).filter(([k]) => k.startsWith("orc-local-db"))))')
 
@@ -65,7 +69,9 @@ with sync_playwright() as p:
     # novo orçamento dentro da pasta da Alinny já vem com ela de responsável
     a.click('.view__head .btn--primary')
     print('responsável sugerido:', a.input_value('.dialog input[list="owners-new"]'))
+    a.wait_for_timeout(200)  # o diálogo acabou de abrir
     a.keyboard.press('Escape')
+    a.wait_for_selector('.dialog', state='detached')
     # troca o responsável no cabeçalho do orçamento
     a.click('.bcard:has-text("depósito")')
     a.wait_for_selector('.owner-field__input')
