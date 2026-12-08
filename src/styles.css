@@ -3176,10 +3176,21 @@ img.slogo {
   font-weight: 600;
 }
 .bcard__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
   margin: auto 0 0;
   padding-top: 4px;
   font-size: 12.5px;
   color: var(--ink-3);
+}
+.bcard__owner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--ink-2);
 }
 
 /* ---------- Orçamento aberto ---------- */
@@ -3253,9 +3264,45 @@ textarea.input--budget {
   font-weight: 600;
 }
 .bhead__meta {
-  margin: 2px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin: 4px 0 0;
   font-size: 13px;
   color: var(--ink-3);
+}
+.owner-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 4px 2px 0;
+  border-radius: 8px;
+}
+.owner-field__label {
+  color: var(--ink-3);
+}
+.owner-field__input {
+  min-width: 0;
+  max-width: 220px;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink);
+}
+.owner-field__input:hover {
+  border-color: var(--line);
+  background: var(--sheet);
+}
+.owner-field__input:focus {
+  outline: none;
+  border-color: var(--pen);
+  background: var(--sheet);
+  box-shadow: 0 0 0 3px var(--pen-soft);
 }
 .subtabs {
   display: inline-flex;
@@ -3584,6 +3631,186 @@ textarea.input--budget {
 .show-all {
   margin-top: 10px;
   font-size: 14px;
+}
+
+/* ---------- pessoas (orçamentos de cada compradora) ---------- */
+.people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 14px;
+}
+.person {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 12px 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--sheet);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.person:first-child {
+  padding-left: 13px;
+}
+.person:hover {
+  border-color: #b9c1d3;
+  color: var(--ink);
+}
+.person.is-on {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+}
+.person .fchip__n {
+  min-width: 0;
+  padding: 0;
+  background: none;
+  color: var(--ink-3);
+  font-weight: 600;
+}
+.person.is-on .fchip__n {
+  background: none;
+  color: rgba(255, 255, 255, 0.7);
+}
+.person__me {
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.7;
+}
+
+/* ---------- senha do quadro ---------- */
+.lockscreen {
+  background: var(--desk);
+}
+.lockcard {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: min(400px, 100%);
+  padding: 30px 28px 24px;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  text-align: left;
+}
+.lockcard .h2 {
+  margin-top: 12px;
+  color: var(--ink);
+}
+.lockcard > .muted {
+  margin: 4px 0 2px;
+  font-size: 14.5px;
+}
+.lockcard__icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  background: var(--marker);
+  color: var(--ink);
+  transform: rotate(-5deg);
+}
+.lockcard__error {
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--bad);
+}
+.lockcard__go {
+  margin-top: 16px;
+  justify-content: center;
+}
+.lockcard__hint {
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--ink-3);
+  text-align: center;
+}
+.pass {
+  position: relative;
+  display: block;
+}
+.pass__input {
+  width: 100%;
+  padding-right: 42px;
+}
+.pass__eye {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  transform: translateY(-50%);
+}
+.field__hint.is-bad {
+  color: var(--bad);
+  font-weight: 600;
+}
+.pass-status,
+.share-lock {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+.pass-status > .icon,
+.share-lock > .icon {
+  flex: none;
+  margin-top: 3px;
+  color: var(--ink-2);
+}
+.pass-remove {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 16px;
+  font-size: 14px;
+  color: var(--bad);
+}
+.lockmark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-left: -4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.lockmark:hover {
+  background: var(--line-2);
+  color: var(--ink);
+}
+
+/* ---------- versão nova do app ---------- */
+.updatebar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  max-width: 1232px;
+  margin: 14px auto 0;
+  padding: 9px 10px 9px 14px;
+  border: 1px solid #e8d77a;
+  border-radius: 12px;
+  background: #fff8cf;
+  font-size: 14px;
+  color: var(--ink);
+}
+.updatebar > span {
+  flex: 1;
+  min-width: 200px;
+}
+.updatebar .btn {
+  background: var(--sheet);
 }
 
 /* ---------- Celular ---------- */
@@ -4083,5 +4310,31 @@ textarea.input--budget {
   }
   .selbar__n {
     width: 100%;
+  }
+}
+
+@media (max-width: 760px) {
+  .updatebar {
+    margin: 10px 12px 0;
+  }
+  .lockcard {
+    padding: 24px 20px 20px;
+  }
+  .people {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-left: -16px;
+    margin-right: -16px;
+    padding: 0 16px 2px;
+    scrollbar-width: none;
+  }
+  .person {
+    flex: none;
+  }
+}
+@media print {
+  .updatebar,
+  .people {
+    display: none !important;
   }
 }

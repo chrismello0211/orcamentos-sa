@@ -29,7 +29,7 @@ with sync_playwright() as p:
     # A cria um orçamento; B vê aparecer
     a.bring_to_front()
     a.click('.empty .btn--primary')
-    a.fill('.dialog input.input', 'Orçamento Priscila, banheiro')
+    a.fill('.dialog input.input >> nth=0', 'Orçamento Priscila, banheiro')
     a.click('.check-line input')  # sem colar lista agora
     a.click('.dialog__actions .btn--primary')
     a.wait_for_selector('.quickadd__name')

@@ -80,7 +80,7 @@ with sync_playwright() as p:
 
     # 1. novo orçamento com nome, já abrindo o colar lista
     pg.click('.empty .btn--primary')
-    pg.fill('.dialog input.input', 'Orçamento Priscila, reforma da cozinha')
+    pg.fill('.dialog input.input >> nth=0', 'Orçamento Priscila, reforma da cozinha')
     pg.screenshot(path=f'{SHOTS}/02-novo-orcamento.png')
     pg.click('.dialog__actions .btn--primary')
     pg.wait_for_selector('.paste__area')
@@ -160,7 +160,7 @@ with sync_playwright() as p:
     print('barra:', text(pg, '.selbar'))
     pg.screenshot(path=f'{SHOTS}/10-selecao.png')
     pg.click('.selbar .btn--primary')
-    pg.fill('.dialog input.input', 'Orçamento Alinny, escritório')
+    pg.fill('.dialog input.input >> nth=0', 'Orçamento Alinny, escritório')
     pg.click('.dialog__actions .btn--primary')
     pg.wait_for_selector('.row')
     time.sleep(0.3)

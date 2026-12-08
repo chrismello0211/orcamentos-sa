@@ -9,9 +9,13 @@ App web para cotar materiais em equipe. Cada **orçamento** tem um nome (ex.: "O
 
 Cada quadro tem um endereço próprio, `.../orcamentos-sa/#/<id-secreto>`, e cada orçamento dentro dele também (`#/<id-secreto>/o/<orçamento>`), para mandar o link que já abre direto nele. Quem tem o link vê e edita, sem cadastro. O id é longo e aleatório, e as regras do Firestore (`firestore.rules`) não deixam listar quadros, então sem o link não há como chegar aos dados. Na primeira visita, cada pessoa informa o nome, que fica guardado no aparelho e aparece em "quem cotou o quê".
 
+**Senha do quadro (opcional).** No menu ⋯ → *Criar senha do quadro*. Com senha, o link sozinho não abre: cada aparelho digita a senha uma vez (não diferencia maiúsculas). A conferência é feita pelas regras do Firestore, não só na tela: o app grava em `members/{uid}` uma chave derivada da senha e a regra compara o hash dela com `private/lock`, documento que ninguém consegue ler. Trocar a senha faz todo mundo digitar a nova; tirar a senha volta ao acesso só pelo link. Nenhuma dessas ações mexe nos dados.
+
+Esqueceram a senha? No Firebase Console → Firestore → `boards/<id>`, mude o campo `lockV` para `0`: o quadro volta a abrir só com o link e dá para criar uma senha nova pelo app.
+
 ## O que tem no app
 
-- **Orçamentos:** a lista de orçamentos com busca e situação (em andamento, concluído, arquivado), cada um com um resumo: quantos materiais, quantos já têm 2 cotações, quantos têm loja escolhida, total do plano, total aprovado e o que precisa de autorização. Dá para renomear, duplicar (só os materiais) e excluir com desfazer.
+- **Orçamentos:** a lista de orçamentos com busca e situação (em andamento, concluído, arquivado), cada um com um resumo: quantos materiais, quantos já têm 2 cotações, quantos têm loja escolhida, total do plano, total aprovado e o que precisa de autorização. Cada orçamento tem um **responsável** (quem compra); no topo da lista dá para ver só os de uma pessoa, e o aparelho lembra a escolha. Dá para renomear, duplicar (só os materiais) e excluir com desfazer.
 - **Dentro de um orçamento:**
   - **Materiais e cotações:** o menor preço aparece marcado com marca-texto. A lista pode ser colada do Excel (com cabeçalho), Word ou WhatsApp, ou importada de um arquivo .xlsx/.csv, já com quantidade, unidade e valor aprovado. No modo **Mapa**, a tela vira uma planilha com uma coluna por loja. A coluna **Loja escolhida** mostra onde cada material vai ser comprado: quem decide marca no painel do material ou aplica a sugestão de Onde comprar.
   - **Valor aprovado:** total do item ou por unidade. Cada preço aparece como dentro do aprovado, dentro da tolerância (padrão +10%, ajustável) ou "precisa de autorização". O plano lista o que precisa ser autorizado e copia o pedido pronto.
@@ -20,6 +24,7 @@ Cada quadro tem um endereço próprio, `.../orcamentos-sa/#/<id-secreto>`, e cad
 - **Fornecedores:** logotipo (enviado, colado ou o ícone do site), dimensão / setor (com filtro), telefone/WhatsApp, e-mail, endereço com mapa, prazo de entrega, antecedência mínima para pedir, forma de pagamento, se atende grandes quantidades, frete, pedido mínimo, desconto à vista e os últimos preços de cada loja.
 - **Excel:** de um orçamento (mapa de cotação, plano, cotações e catálogo com logotipos) ou geral (orçamentos, lista geral com o preço de cada loja e catálogo).
 - Mostra quem está com o quadro aberto e em qual orçamento, funciona offline (envia ao reconectar) e permite desfazer exclusões.
+- **Sempre na versão nova:** cada publicação gera um `version.json`. Uma aba aberta há dias confere de tempos em tempos e, havendo versão nova, recarrega sozinha quando ninguém está mexendo e tudo já foi salvo no servidor (ou na hora, pelo aviso "Atualizar agora"). Quando o formato dos dados muda, o app grava `appMin` no quadro e abas mais antigas se atualizam antes de gravar qualquer coisa. O deploy mantém os arquivos das últimas publicações, para uma aba antiga não quebrar ao pedir um pedaço do app.
 
 ## Desenvolvimento
 
@@ -29,7 +34,7 @@ npm test          # testes da lógica (preços, lista colada, combinações de l
 npm run build     # gera dist/
 ```
 
-Para testar sem Firebase, sirva `dist/` e abra com `?local` na URL (ex.: `http://localhost:8765/?local`). Nesse modo os dados ficam no navegador e as abas sincronizam entre si. Os testes de ponta a ponta em `scripts/` (Playwright) usam esse modo: `e2e-budgets.py` (orçamentos, lista geral, fornecedores, exportações e migração), `e2e.py`, `e2e-approvals.py`, `sync-test.py` e `first-visit.py`.
+Para testar sem Firebase, sirva `dist/` e abra com `?local` na URL (ex.: `http://localhost:8765/?local`). Nesse modo os dados ficam no navegador, as abas sincronizam entre si e as regras da senha são imitadas. Os testes de ponta a ponta em `scripts/` (Playwright) usam esse modo: `e2e-budgets.py` (orçamentos, lista geral, fornecedores, exportações e migração), `e2e-security.py` (senha, responsável, versão nova), `e2e.py`, `e2e-approvals.py`, `sync-test.py` e `first-visit.py`.
 
 ### Publicar uma nova versão
 
@@ -48,13 +53,15 @@ As regras ficam em `firestore.rules`. Para alterar, cole o conteúdo em Firebase
 ### Dados
 
 ```
-boards/{quadro}                         título, tolerância, custo por loja a mais
-  budgets/{orçamento}                   nome, situação, resumo para a lista
+boards/{quadro}                         título, tolerância, custo por loja a mais, lockV, appMin
+  budgets/{orçamento}                   nome, responsável, situação, resumo para a lista
     items/{id}                          materiais do orçamento
     quotes/{item}_{loja}                cotações
   materials/{id}                        lista geral (último preço de cada loja em prices.{loja})
   suppliers/{id}                        catálogo de fornecedores
   presence/{aparelho}                   quem está com o quadro aberto
+  members/{uid}                         aparelhos que confirmaram a senha
+  private/lock                          hash da senha (ninguém lê)
 ```
 
 Quadros criados antes dos orçamentos guardavam `items` e `quotes` direto no quadro; ao abrir, o app move tudo para um orçamento chamado "Orçamento inicial".
@@ -70,6 +77,8 @@ src/
   views/materials.jsx     materiais e cotações de um orçamento, colar lista
   views/where.jsx         onde comprar e plano de compra
   views/suppliers.jsx     catálogo de fornecedores
+  views/lock.jsx          tela da senha e criar/trocar/tirar a senha
+  lib/update.js           versão nova: confere, avisa e recarrega quando é seguro
   lib/analysis.js         melhor preço, situação, resumo e otimização de lojas
   lib/paste.js            leitura de listas coladas (com cabeçalho)
   lib/import.js           leitura de arquivos .xlsx/.csv

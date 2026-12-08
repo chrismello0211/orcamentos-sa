@@ -692,6 +692,10 @@ export function PasteDialog() {
       onText(text);
       if (!text.trim()) toast('A planilha parece vazia.', { tone: 'bad' });
     } catch (err) {
+      if (err?.code === 'stale') {
+        toast('O app foi atualizado enquanto esta aba estava aberta. Recarregue a página para importar (nada se perde).', { tone: 'bad', duration: 10000 });
+        return;
+      }
       toast(
         err?.code === 'xls'
           ? 'Esse arquivo é do Excel antigo (.xls). Abra no Excel e salve como .xlsx, ou copie e cole as linhas aqui.'

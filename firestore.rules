@@ -4,6 +4,9 @@ rules_version = '2';
 // - Só quem passou pelo login anônimo do app consegue ler/escrever.
 // - Cada quadro mora em /boards/{id} e o id é um segredo longo que só existe no link.
 //   Ninguém consegue listar os quadros, então sem o link não há como chegar aos dados.
+// - Senha do quadro (opcional): com `lockV` > 0 no quadro, só entra o aparelho que provou
+//   saber a senha (documento em /members/{uid} com a chave cujo hash bate com /private/lock).
+//   O hash fica num documento que ninguém lê; a conferência é feita aqui, no servidor.
 // - Os campos são validados (tipo e tamanho) para evitar lixo no banco.
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -18,6 +21,25 @@ service cloud.firestore {
     function reqStr(k, max) { return has(k) && d()[k] is string && d()[k].size() > 0 && d()[k].size() <= max; }
     function meta() { return optStr('createdBy', 60) && optStr('updatedBy', 60); }
 
+    // ----- senha do quadro -----
+    function boardPath(boardId) { return /databases/$(database)/documents/boards/$(boardId); }
+    function memberPath(boardId) { return /databases/$(database)/documents/boards/$(boardId)/members/$(request.auth.uid); }
+    function lockOf(boardId) { return get(boardPath(boardId)).data.get('lockV', 0); }
+    function isMember(boardId) {
+      return exists(memberPath(boardId)) && get(memberPath(boardId)).data.v == lockOf(boardId);
+    }
+    // Pode usar o quadro: sem senha, ou este aparelho já confirmou a senha atual.
+    function canUse(boardId) {
+      return authed() && okBoard(boardId)
+        && (!exists(boardPath(boardId)) || lockOf(boardId) == 0 || isMember(boardId));
+    }
+
+    function validBoard() {
+      return d().size() <= 24
+        && optStr('title', 120) && optNum('extraOrderCost') && optNum('targetQuotes')
+        && optNum('tolerancePct') && optNum('lockV') && optNum('lockSeq') && optStr('lockBy', 60)
+        && optNum('appMin') && meta();
+    }
     function validItem() {
       return d().size() <= 30
         && reqStr('name', 300) && optStr('spec', 2000) && optStr('unit', 40)
@@ -32,40 +54,61 @@ service cloud.firestore {
     }
 
     match /boards/{boardId} {
+      // O próprio quadro (título e configurações) é legível com o link: é assim que o app
+      // sabe que precisa pedir a senha. O conteúdo fica nas subcoleções abaixo.
       allow get: if authed() && okBoard(boardId);
       allow list, delete: if false;
-      allow create, update: if authed() && okBoard(boardId) && d().size() <= 20
-        && optStr('title', 120) && optNum('extraOrderCost') && optNum('targetQuotes')
-        && optNum('tolerancePct') && meta();
+      allow create: if authed() && okBoard(boardId) && validBoard() && d().get('lockV', 0) == 0;
+      allow update: if canUse(boardId) && validBoard();
+
+      // Aparelhos que confirmaram a senha. Cada um só grava e lê o próprio documento.
+      match /members/{uid} {
+        allow get, delete: if authed() && okBoard(boardId) && request.auth.uid == uid;
+        allow list: if false;
+        allow create, update: if authed() && okBoard(boardId) && request.auth.uid == uid
+          && d().size() <= 8 && d().v is int && d().v > 0 && d().key is string && d().key.size() == 64
+          && optStr('name', 60)
+          && d().v == getAfter(boardPath(boardId)).data.get('lockV', 0)
+          && hashing.sha256(d().key).toHexString().lower()
+             == getAfter(/databases/$(database)/documents/boards/$(boardId)/private/lock).data.hash;
+      }
+
+      // Hash da senha: ninguém lê; só quem já tem acesso grava (criar ou trocar a senha).
+      match /private/{docId} {
+        allow read, delete: if false;
+        allow create, update: if docId == 'lock' && canUse(boardId) && d().size() <= 10
+          && d().hash is string && d().hash.size() == 64 && d().v is int && meta();
+      }
 
       // Orçamentos, cada um com seus itens e cotações
       match /budgets/{budgetId} {
-        allow read, delete: if authed() && okBoard(boardId);
-        allow create, update: if authed() && okBoard(boardId) && d().size() <= 30
-          && reqStr('name', 160) && optStr('status', 20) && optStr('notes', 2000) && meta();
+        allow read, delete: if canUse(boardId);
+        allow create, update: if canUse(boardId) && d().size() <= 30
+          && reqStr('name', 160) && optStr('status', 20) && optStr('notes', 2000)
+          && optStr('owner', 60) && meta();
 
         match /items/{id} {
-          allow read, delete: if authed() && okBoard(boardId);
-          allow create, update: if authed() && okBoard(boardId) && validItem();
+          allow read, delete: if canUse(boardId);
+          allow create, update: if canUse(boardId) && validItem();
         }
         match /quotes/{id} {
-          allow read, delete: if authed() && okBoard(boardId);
-          allow create, update: if authed() && okBoard(boardId) && validQuote();
+          allow read, delete: if canUse(boardId);
+          allow create, update: if canUse(boardId) && validQuote();
         }
       }
 
       // Lista geral de materiais (com o último preço de cada loja)
       match /materials/{id} {
-        allow read, delete: if authed() && okBoard(boardId);
-        allow create, update: if authed() && okBoard(boardId) && d().size() <= 40
+        allow read, delete: if canUse(boardId);
+        allow create, update: if canUse(boardId) && d().size() <= 40
           && reqStr('name', 300) && optStr('key', 300) && optStr('unit', 40)
           && optStr('category', 80) && optStr('notes', 2000) && optNum('lastQty')
           && optNum('lastApproved') && optStr('lastApprovedPer', 10) && optStr('lastBudgetId', 64) && meta();
       }
 
       match /suppliers/{id} {
-        allow read, delete: if authed() && okBoard(boardId);
-        allow create, update: if authed() && okBoard(boardId) && d().size() <= 30
+        allow read, delete: if canUse(boardId);
+        allow create, update: if canUse(boardId) && d().size() <= 30
           && reqStr('name', 120) && optStr('phone', 60) && optStr('url', 1000)
           && optNum('freight') && optNum('freeShippingFrom') && optNum('minOrder')
           && optNum('discountPct') && optStr('leadTime', 120) && optStr('payment', 300)
@@ -75,19 +118,19 @@ service cloud.firestore {
       }
 
       match /presence/{id} {
-        allow read, delete: if authed() && okBoard(boardId);
-        allow create, update: if authed() && okBoard(boardId) && d().size() <= 10
+        allow read, delete: if canUse(boardId);
+        allow create, update: if canUse(boardId) && d().size() <= 10
           && optStr('name', 60) && optStr('color', 20) && optStr('tab', 30);
       }
 
       // Formato antigo (antes dos orçamentos): o app move tudo para um orçamento ao abrir.
       match /items/{id} {
-        allow read, delete: if authed() && okBoard(boardId);
-        allow create, update: if authed() && okBoard(boardId) && validItem();
+        allow read, delete: if canUse(boardId);
+        allow create, update: if canUse(boardId) && validItem();
       }
       match /quotes/{id} {
-        allow read, delete: if authed() && okBoard(boardId);
-        allow create, update: if authed() && okBoard(boardId) && validQuote();
+        allow read, delete: if canUse(boardId);
+        allow create, update: if canUse(boardId) && validQuote();
       }
     }
   }

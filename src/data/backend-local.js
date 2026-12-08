@@ -76,34 +76,77 @@ export function localBackend() {
     notify(docs.map(([path]) => path), 'remote');
   });
 
-  const apply = (op, changed) => {
+  const apply = (op, changed, target = db) => {
     if (op.op === 'del') {
-      delete db[op.path];
+      delete target[op.path];
     } else if (op.op === 'update') {
-      if (!db[op.path]) throw Object.assign(new Error('not-found'), { code: 'not-found' });
-      db[op.path] = applyUpdate(db[op.path], op.data);
+      if (!target[op.path]) throw Object.assign(new Error('not-found'), { code: 'not-found' });
+      target[op.path] = applyUpdate(target[op.path], op.data);
     } else {
-      db[op.path] = op.merge ? deepMerge(db[op.path], op.data) : resolveNow(op.data);
+      target[op.path] = op.merge ? deepMerge(target[op.path], op.data) : resolveNow(op.data);
     }
     changed.push(op.path);
   };
 
-  const run = (ops) =>
-    new Promise((resolve, reject) => {
-      const changed = [];
-      try {
-        ops.forEach((op) => apply(op, changed));
-      } catch (err) {
-        reject(err);
-        return;
-      }
-      persist(changed);
-      resolve();
-    });
+  // "Aparelho" (no Firestore é o usuário anônimo): um por navegador.
+  let myUid = null;
+  try {
+    myUid = localStorage.getItem('orc-local-uid');
+    if (!myUid) {
+      myUid = `u${Math.random().toString(36).slice(2, 12)}`;
+      localStorage.setItem('orc-local-uid', myUid);
+    }
+  } catch {
+    myUid = `u${Math.random().toString(36).slice(2, 12)}`;
+  }
+  const denied = () => Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
+  const sha = async (text) => {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+  };
+  const lockedFor = (state, board) => {
+    const v = state[board]?.lockV || 0;
+    if (!v) return false;
+    return state[`${board}/members/${myUid}`]?.v !== v;
+  };
+  // imita as regras do Firestore para a senha do quadro
+  const check = async (ops) => {
+    for (const op of ops) {
+      const m = /^(boards\/[^/]+)(\/.*)?$/.exec(op.path);
+      if (!m) continue;
+      const [, board, rest = ''] = m;
+      if (rest.startsWith('/members/')) continue;
+      if (rest === '' && !db[board]) continue;
+      if (lockedFor(db, board)) throw denied();
+    }
+    const members = ops.filter((op) => /\/members\//.test(op.path) && op.op !== 'del');
+    if (!members.length) return;
+    const after = JSON.parse(JSON.stringify(db));
+    ops.forEach((op) => apply(op, [], after));
+    for (const op of members) {
+      const [, board, uid] = /^(boards\/[^/]+)\/members\/([^/]+)$/.exec(op.path) || [];
+      const v = after[board]?.lockV || 0;
+      const lock = after[`${board}/private/lock`];
+      if (uid !== myUid || !v || op.data?.v !== v || !lock || (await sha(String(op.data?.key || ''))) !== lock.hash) throw denied();
+    }
+  };
+
+  const run = async (ops) => {
+    await check(ops);
+    const changed = [];
+    ops.forEach((op) => apply(op, changed));
+    persist(changed);
+  };
 
   return {
     kind: 'local',
-    ready: Promise.resolve({ uid: 'local' }),
+    ready: Promise.resolve({ uid: myUid }),
+    uid: () => myUid,
+    async getDoc(path) {
+      if (/\/private\//.test(path)) throw denied();
+      return { exists: !!db[path], data: db[path] ? JSON.parse(JSON.stringify(db[path])) : null };
+    },
+    flush: () => Promise.resolve(),
     newId: () => `${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 10)}`.slice(0, 20).padEnd(20, 'x'),
     now: () => NOW,
     delField: () => DEL,

@@ -17,7 +17,7 @@ with sync_playwright() as p:
     pg.on('console', lambda m: errors.append(m.text) if m.type == 'error' and 'favicons' not in m.text and 'Failed to load resource' not in m.text else None)
     pg.goto(BASE + '#/novo'); pg.evaluate('localStorage.clear()'); pg.goto(BASE + '#/novo')
     pg.fill('.landing__form input >> nth=1', 'Priscila'); pg.click('.landing__form .btn'); pg.wait_for_selector('.empty__title')
-    pg.click('.empty .btn--primary'); pg.fill('.dialog input.input', 'Orçamento Alinny, reforma'); pg.click('.dialog__actions .btn--primary')
+    pg.click('.empty .btn--primary'); pg.fill('.dialog input.input >> nth=0', 'Orçamento Alinny, reforma'); pg.click('.dialog__actions .btn--primary')
     pg.wait_for_selector('.paste__area'); budget_url = pg.url
     pg.fill('.paste__area', LIST); pg.wait_for_selector('.paste__row')
     print('paste rows:', pg.eval_on_selector_all('.paste__row', "els => els.map(e => [...e.querySelectorAll('input')].map(i => i.type === 'checkbox' ? i.checked : i.value))"))

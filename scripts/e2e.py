@@ -66,7 +66,7 @@ with sync_playwright() as p:
 
     # orçamento novo, já abrindo o colar lista
     pg.click('.empty .btn--primary')
-    pg.fill('.dialog input.input', 'Orçamento Priscila, obra da sede')
+    pg.fill('.dialog input.input >> nth=0', 'Orçamento Priscila, obra da sede')
     pg.click('.dialog__actions .btn--primary')
     pg.wait_for_selector('.paste__area')
     budget_url = pg.url

@@ -6,9 +6,12 @@ import path from 'node:path';
 
 const SITE = process.env.SITE_URL || './';
 const OUT = 'dist';
+// Identifica esta publicação: o app compara com dist/version.json para saber se há versão nova.
+const BUILD = process.env.BUILD_ID || `${new Date().toISOString().replace(/\D/g, '').slice(0, 12)}-${Math.random().toString(36).slice(2, 7)}`;
 
-await fs.rm(OUT, { recursive: true, force: true });
+// esvazia dist/ sem apagar a pasta (um servidor local de teste pode estar servindo dela)
 await fs.mkdir(OUT, { recursive: true });
+for (const f of await fs.readdir(OUT)) await fs.rm(path.join(OUT, f), { recursive: true, force: true });
 
 const result = await esbuild.build({
   entryPoints: ['src/main.jsx'],
@@ -25,7 +28,7 @@ const result = await esbuild.build({
   jsxImportSource: 'preact',
   loader: { '.woff2': 'file' },
   alias: { re2js: './src/stubs/re2js.js' },
-  define: { 'process.env.NODE_ENV': '"production"' },
+  define: { 'process.env.NODE_ENV': '"production"', __BUILD__: JSON.stringify(BUILD) },
   metafile: true,
   legalComments: 'none',
   logLevel: 'warning',
@@ -47,6 +50,8 @@ html = html.replaceAll('__JS__', js).replaceAll('__CSS__', css).replaceAll('__FO
 await fs.writeFile(`${OUT}/index.html`, html);
 await fs.cp('public', OUT, { recursive: true });
 await fs.writeFile(`${OUT}/.nojekyll`, '');
+await fs.writeFile(`${OUT}/version.json`, JSON.stringify({ build: BUILD }));
+console.log(`versão ${BUILD}`);
 
 const sizes = await Promise.all(
   outputs.filter((o) => /\.(js|css)$/.test(o)).map(async (o) => [rel(o), (await fs.stat(o)).size]),

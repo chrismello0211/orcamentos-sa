@@ -9,6 +9,31 @@ const ONLINE_MS = 75 * 1000;
 const STALE_PRESENCE_MS = 24 * 60 * 60 * 1000;
 const LEGACY_BUDGET_ID = 'orcamentoinicial0000';
 
+/**
+ * Versão do formato dos dados. Quando ela sobe, o app grava `appMin` no quadro e
+ * abas com versões antigas se atualizam antes de gravar qualquer coisa no formato velho.
+ */
+export const APP_SCHEMA = 2;
+
+async function sha256hex(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Senha do quadro: não diferencia maiúsculas nem espaços nas pontas. */
+export function normalizePassword(pw) {
+  return String(pw ?? '')
+    .normalize('NFC')
+    .trim()
+    .toLowerCase();
+}
+
+/** Chave guardada no aparelho (nunca a senha em si); as regras do banco conferem o hash dela. */
+export function passwordKey(boardId, pw) {
+  return sha256hex(`orc-senha|${boardId}|${normalizePassword(pw)}`);
+}
+export { sha256hex };
+
 export function randomId(len = 22) {
   const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
   const bytes = crypto.getRandomValues(new Uint8Array(len));
@@ -102,9 +127,10 @@ export function openBoard({ backend, boardId, getMe, onError }) {
   const base = `boards/${boardId}`;
   const me = clientId();
   const store = createStore({
-    status: 'loading',
+    status: 'loading', // loading | ready | locked | notfound | error | outdated
     error: null,
     board: null,
+    access: 'unknown', // unknown | open | member | locked
     budgets: {},
     suppliers: {},
     materials: {},
@@ -130,8 +156,19 @@ export function openBoard({ backend, boardId, getMe, onError }) {
     console.error(`[orçamentos] ${what}`, err);
     onError?.(what, err);
   };
+  let denied = [];
   const listenError = (err) => {
     console.error('[orçamentos] listener', err);
+    // sem permissão de repente: alguém pode ter colocado senha no quadro; confere de novo
+    const now = Date.now();
+    denied = denied.filter((t) => now - t < 30000);
+    if (err?.code === 'permission-denied' && store.get().board && denied.length < 2) {
+      denied.push(now);
+      memberV = 0;
+      stopColls();
+      checkAccess(store.get().board);
+      return;
+    }
     store.set({ status: 'error', error: err });
   };
 
@@ -295,6 +332,82 @@ export function openBoard({ backend, boardId, getMe, onError }) {
     await backend.batch(ops);
   };
 
+  /* ---------- acesso (senha do quadro) ---------- */
+  let collUnsubs = [];
+  let collsOn = false;
+  let migrated = false;
+  let memberV = 0; // versão da senha que este aparelho já confirmou
+  let accessCheck = 0;
+  let schemaWritten = false;
+
+  const startColls = () => {
+    if (collsOn || disposed) return;
+    collsOn = true;
+    for (const coll of ['budgets', 'suppliers', 'materials', 'presence']) {
+      collUnsubs.push(backend.watchColl(`${base}/${coll}`, onColl(coll), coll === 'presence' ? () => {} : listenError));
+    }
+    const B = store.get().budgetId;
+    if (B) watchBudget(B);
+    if (!migrated) {
+      migrated = true;
+      setTimeout(() => migrateLegacy().catch((err) => console.error('[orçamentos] migração', err)), 800);
+    }
+    beat();
+  };
+  const stopColls = () => {
+    if (!collsOn) return;
+    collsOn = false;
+    collUnsubs.forEach((u) => u());
+    collUnsubs = [];
+    budgetUnsubs.forEach((u) => u());
+    budgetUnsubs = [];
+    for (const k of Object.keys(pendingBy)) if (k !== 'board') delete pendingBy[k];
+    const B = store.get().budgetId;
+    store.set({
+      budgets: {},
+      suppliers: {},
+      materials: {},
+      presence: {},
+      items: {},
+      quotes: {},
+      loaded: { budgets: false, suppliers: false, materials: false },
+      budgetState: B ? 'loading' : 'idle',
+    });
+  };
+  const grant = (how) => {
+    store.set({ access: how, status: 'ready' });
+    startColls();
+    const b = store.get().board;
+    // marca o formato dos dados no quadro (uma vez): abas antigas se atualizam sozinhas
+    if (!schemaWritten && b && (b.appMin || 0) < APP_SCHEMA) {
+      schemaWritten = true;
+      backend.update(base, { appMin: APP_SCHEMA }).catch(() => {});
+    }
+  };
+  const lock = () => {
+    stopColls();
+    store.set({ access: 'locked', status: 'locked' });
+  };
+  const checkAccess = async (board) => {
+    const v = board.lockV || 0;
+    if (!v) return grant('open');
+    if (memberV === v) return grant('member');
+    const n = ++accessCheck;
+    let ok = false;
+    try {
+      const m = await backend.getDoc(`${base}/members/${backend.uid()}`);
+      ok = !!(m.exists && m.data?.v === v);
+    } catch {
+      ok = false;
+    }
+    if (disposed || n !== accessCheck || (store.get().board?.lockV || 0) !== v) return undefined;
+    if (ok) {
+      memberV = v;
+      return grant('member');
+    }
+    return lock();
+  };
+
   backend.ready
     .then(() => {
       if (disposed) return;
@@ -305,17 +418,21 @@ export function openBoard({ backend, boardId, getMe, onError }) {
             if (disposed) return;
             pendingBy.board = snap.pending;
             if (snap.exists) {
-              const first = store.get().status !== 'ready';
-              store.set({ board: snap.data, status: 'ready' });
-              if (first) setTimeout(() => migrateLegacy().catch((err) => console.error('[orçamentos] migração', err)), 800);
+              const prevV = store.get().board?.lockV || 0;
+              const first = !store.get().board;
+              store.set({ board: snap.data });
+              if ((snap.data.appMin || 0) > APP_SCHEMA) {
+                // outra pessoa já usa uma versão mais nova do app, com dados num formato novo
+                stopColls();
+                store.set({ status: 'outdated' });
+                return;
+              }
+              if (first || (snap.data.lockV || 0) !== prevV || store.get().status === 'outdated') checkAccess(snap.data);
             } else if (!snap.fromCache) store.set({ status: 'notfound' });
           },
           listenError,
         ),
       );
-      for (const coll of ['budgets', 'suppliers', 'materials', 'presence']) {
-        unsubs.push(backend.watchColl(`${base}/${coll}`, onColl(coll), coll === 'presence' ? () => {} : listenError));
-      }
     })
     .catch((err) => {
       console.error('[orçamentos] auth', err);
@@ -327,13 +444,13 @@ export function openBoard({ backend, boardId, getMe, onError }) {
   let beatTimer = null;
   const beat = () => {
     const who = getMe();
-    if (!who?.name || document.visibilityState !== 'visible') return;
+    if (!who?.name || document.visibilityState !== 'visible' || !collsOn) return;
     backend
       .set(p('presence', me), { name: str(who.name, 60), color: str(who.color, 20), tab: str(presenceTab, 30), lastSeen: backend.now() })
       .catch(() => {});
   };
   const onVisible = () => document.visibilityState === 'visible' && beat();
-  const onHide = () => backend.del(p('presence', me)).catch(() => {});
+  const onHide = () => collsOn && backend.del(p('presence', me)).catch(() => {});
   backend.ready.then(() => {
     if (disposed) return;
     beat();
@@ -341,6 +458,13 @@ export function openBoard({ backend, boardId, getMe, onError }) {
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('pagehide', onHide);
   });
+
+  const watchBudget = (budgetId) => {
+    budgetUnsubs.forEach((u) => u());
+    budgetUnsubs = [];
+    budgetUnsubs.push(backend.watchColl(`${bpath(budgetId)}/items`, onColl('items', { budget: budgetId }), listenError));
+    budgetUnsubs.push(backend.watchColl(`${bpath(budgetId)}/quotes`, onColl('quotes', { budget: budgetId }), listenError));
+  };
 
   const restore = (docs) => backend.batch(docs.map(([path, data]) => ({ op: 'set', path, data }))).catch(fail('desfazer'));
 
@@ -362,6 +486,42 @@ export function openBoard({ backend, boardId, getMe, onError }) {
       return backend.update(base, { ...out, ...meta(false) }).catch(fail('salvar o quadro'));
     },
 
+    /* ----- senha do quadro ----- */
+    /** Confere a senha (as regras do banco recusam se estiver errada) e libera este aparelho. */
+    async enterPassword(pw) {
+      const v = store.get().board?.lockV || 0;
+      if (!v) return true;
+      const key = await passwordKey(boardId, pw);
+      const write = backend.set(`${base}/members/${backend.uid()}`, { v, key, name: str(getMe()?.name, 60), at: backend.now() });
+      const timeout = new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error('timeout'), { code: 'unavailable' })), 15000));
+      await Promise.race([write, timeout]);
+      memberV = v;
+      grant('member');
+      return true;
+    },
+    /** Cria ou troca a senha. Quem troca continua dentro; os outros digitam a nova uma vez. */
+    async setPassword(pw) {
+      const b = store.get().board || {};
+      const v = Math.max(b.lockSeq || 0, b.lockV || 0) + 1;
+      const key = await passwordKey(boardId, pw);
+      const hash = await sha256hex(key);
+      memberV = v; // evita pedir a senha para quem acabou de criar
+      try {
+        await backend.batch([
+          { op: 'set', path: `${base}/private/lock`, data: { hash, v, ...meta(true) } },
+          { op: 'update', path: base, data: { lockV: v, lockSeq: v, lockBy: str(getMe()?.name, 60), lockAt: backend.now(), ...meta(false) } },
+          { op: 'set', path: `${base}/members/${backend.uid()}`, data: { v, key, name: str(getMe()?.name, 60), at: backend.now() } },
+        ]);
+      } catch (err) {
+        memberV = b.lockV || 0;
+        throw err;
+      }
+    },
+    /** Tira a senha: o link volta a bastar. */
+    removePassword() {
+      return backend.update(base, { lockV: 0, lockBy: str(getMe()?.name, 60), lockAt: backend.now(), ...meta(false) });
+    },
+
     /* ----- orçamentos ----- */
     openBudget(budgetId) {
       if (store.get().budgetId === budgetId) return;
@@ -372,9 +532,8 @@ export function openBoard({ backend, boardId, getMe, onError }) {
       store.set({ budgetId, budgetState: budgetId ? 'loading' : 'idle', items: {}, quotes: {} });
       if (!budgetId) return;
       backend.ready.then(() => {
-        if (disposed || store.get().budgetId !== budgetId) return;
-        budgetUnsubs.push(backend.watchColl(`${bpath(budgetId)}/items`, onColl('items', { budget: budgetId }), listenError));
-        budgetUnsubs.push(backend.watchColl(`${bpath(budgetId)}/quotes`, onColl('quotes', { budget: budgetId }), listenError));
+        if (disposed || store.get().budgetId !== budgetId || !collsOn) return; // sem acesso ainda: abre quando liberar
+        watchBudget(budgetId);
       });
     },
     closeBudget() {
@@ -382,7 +541,7 @@ export function openBoard({ backend, boardId, getMe, onError }) {
     },
 
     /** Cria um orçamento (opcionalmente já com materiais) e devolve o id. */
-    createBudget({ name, items = [] }) {
+    createBudget({ name, items = [], owner }) {
       const id = backend.newId(`${base}/budgets`);
       const t0 = Date.now();
       const docs = [];
@@ -398,7 +557,8 @@ export function openBoard({ backend, boardId, getMe, onError }) {
         });
       }
       const summary = { ...summaryOf(docs), activityAt: t0 };
-      ops.unshift({ op: 'set', path: bpath(id), data: { name: str(name, 160) || 'Novo orçamento', status: 'open', summary, ...meta(true) } });
+      const who = str(owner, 60) || str(getMe()?.name, 60);
+      ops.unshift({ op: 'set', path: bpath(id), data: { name: str(name, 160) || 'Novo orçamento', status: 'open', ...(who ? { owner: who } : {}), summary, ...meta(true) } });
       backend.batch(ops).catch(fail('criar o orçamento'));
       return id;
     },
@@ -420,6 +580,7 @@ export function openBoard({ backend, boardId, getMe, onError }) {
       if ('name' in patch) out.name = str(patch.name, 160) || 'Orçamento';
       if ('status' in patch) out.status = STATUSES.includes(patch.status) ? patch.status : 'open';
       if ('notes' in patch) out.notes = str(patch.notes, 2000);
+      if ('owner' in patch) out.owner = str(patch.owner, 60);
       return backend.update(bpath(budgetId), { ...out, ...meta(false) }).catch(fail('salvar o orçamento'));
     },
 
@@ -453,13 +614,13 @@ export function openBoard({ backend, boardId, getMe, onError }) {
     },
 
     /** Cria uma cópia só com os materiais (sem cotações nem escolhas). */
-    async duplicateBudget(budgetId, name) {
+    async duplicateBudget(budgetId, name, owner) {
       const items = await backend.getColl(`${bpath(budgetId)}/items`);
       const list = items
         .map((d) => d.data)
         .sort((a, b) => (a.order || 0) - (b.order || 0))
         .map(({ name: n, spec, notes, category, unit, qty, approved, approvedPer }) => ({ name: n, spec, notes, category, unit, qty, approved, approvedPer }));
-      return actions.createBudget({ name, items: list });
+      return actions.createBudget({ name, items: list, owner });
     },
 
     /* ----- itens do orçamento aberto ----- */
@@ -718,6 +879,7 @@ export function openBoard({ backend, boardId, getMe, onError }) {
   const dispose = () => {
     disposed = true;
     unsubs.forEach((u) => u());
+    collUnsubs.forEach((u) => u());
     budgetUnsubs.forEach((u) => u());
     clearInterval(beatTimer);
     clearTimeout(flashTimer);
@@ -726,7 +888,10 @@ export function openBoard({ backend, boardId, getMe, onError }) {
     onHide();
   };
 
-  return { store, actions, dispose, boardId };
+  /** Espera o que foi gravado chegar ao servidor (para recarregar a página sem perder nada). */
+  const flush = (ms = 10000) => Promise.race([backend.flush().then(() => true), new Promise((r) => setTimeout(() => r(false), ms))]);
+
+  return { store, actions, dispose, boardId, flush };
 }
 
 /** Quem está com o quadro aberto agora (sem repetir nomes). */

@@ -7,7 +7,7 @@ import { Drawer, Dialog, Icon, TextField, Field, toast, confirmAction } from '..
 import { money, plural, relTime, dateStr, normalize } from '../lib/format.js';
 import { unitShort, UNIT_SUGGESTIONS } from '../lib/units.js';
 import { budgetHref } from '../routes.js';
-import { STATUS, useRequestKey } from './budgets.jsx';
+import { STATUS, useRequestKey, ownerOf } from './budgets.jsx';
 import { Search, X, Plus, ListPlus, FolderPlus, Trash2, Package, ArrowUpDown } from 'lucide';
 
 /** Preços conhecidos de um material (só de lojas que ainda existem), do menor para o maior. */
@@ -550,7 +550,10 @@ function AddToBudgetForm({ req }) {
                   <input type="radio" name="budget-target" checked={target === b.id} onChange={() => setTarget(b.id)} />
                   <span>
                     <strong>{b.name}</strong>
-                    <span class="muted">{STATUS[b.status || 'open']}</span>
+                    <span class="muted">
+                      {ownerOf(b) ? `${ownerOf(b)}, ` : ''}
+                      {STATUS[b.status || 'open'].toLowerCase()}
+                    </span>
                   </span>
                 </label>
               ))}

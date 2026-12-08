@@ -1,6 +1,7 @@
 // Lê um arquivo de planilha (.xlsx ou .csv) e devolve texto separado por tabulação,
 // no mesmo formato de quando se copia do Excel — assim passa pelo mesmo leitor da lista colada.
 import { csvToTsv } from './paste.js';
+import { lazy } from './update.js';
 
 function cellText(cell) {
   const v = cell.value;
@@ -23,7 +24,7 @@ export async function fileToText(file) {
     return csvToTsv(await file.text());
   }
   if (/\.xlsx$/.test(name) || /spreadsheetml/.test(file?.type || '')) {
-    const { default: ExcelJS } = await import('exceljs');
+    const { default: ExcelJS } = await lazy(() => import('exceljs'));
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(await file.arrayBuffer());
     const ws = wb.worksheets.find((w) => w.state !== 'hidden' && w.actualRowCount > 0) || wb.worksheets[0];

@@ -23,6 +23,8 @@ import {
   serverTimestamp,
   deleteField,
   getDocs,
+  getDoc,
+  waitForPendingWrites,
   Timestamp,
 } from 'firebase/firestore';
 import { firebaseConfig } from '../firebase-config.js';
@@ -91,6 +93,13 @@ export function firestoreBackend() {
   instance = {
     kind: 'firestore',
     ready,
+    uid: () => auth.currentUser?.uid || null,
+    async getDoc(path) {
+      const snap = await getDoc(ref(path));
+      return { exists: snap.exists(), data: snap.exists() ? plain(snap.data({ serverTimestamps: 'estimate' })) : null };
+    },
+    /** Resolve quando tudo o que foi gravado chegou ao servidor. */
+    flush: () => waitForPendingWrites(db),
     newId: (collPath) => doc(collection(db, collPath)).id,
     now: () => serverTimestamp(),
     delField: () => deleteField(),

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useBoard, useDerived, useWorkspace, budgetActivity } from '../ctx.js';
 import { useStore } from '../data/store.js';
-import { Icon, Dialog, Menu, toast, confirmAction, autoGrow } from '../ui/kit.jsx';
+import { Icon, Dialog, Menu, toast, confirmAction, autoGrow, Avatar } from '../ui/kit.jsx';
 import { cents, plural, relTime, dateStr, normalize } from '../lib/format.js';
 import { budgetSummary } from '../lib/analysis.js';
 import { exportExcel } from '../lib/export-lazy.js';
@@ -23,21 +23,81 @@ const FILTERS = [
   ['all', 'Todos'],
 ];
 
+/** De quem é o orçamento (quem compra). Orçamentos antigos: quem criou. */
+export const ownerOf = (b) => (b?.owner || b?.createdBy || '').trim();
+
+/** Nomes conhecidos no quadro (para sugerir no campo Responsável). */
+export function knownPeople(w, me) {
+  const set = new Map();
+  const add = (n) => {
+    const v = (n || '').trim();
+    if (v && !set.has(v.toLowerCase())) set.set(v.toLowerCase(), v);
+  };
+  add(me?.name);
+  for (const b of w.budgetList) {
+    add(b.owner);
+    add(b.createdBy);
+  }
+  return [...set.values()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+}
+
+// pessoa escolhida fica lembrada neste aparelho
+const personKey = (boardId) => `orc:person:${boardId}`;
+function loadPerson(boardId) {
+  try {
+    return localStorage.getItem(personKey(boardId)) || '';
+  } catch {
+    return '';
+  }
+}
+function savePerson(boardId, v) {
+  try {
+    if (v) localStorage.setItem(personKey(boardId), v);
+    else localStorage.removeItem(personKey(boardId));
+  } catch {
+    /* ignore */
+  }
+}
+
 export function BudgetsView() {
-  const { ui, boardId } = useBoard();
+  const { ui, boardId, me } = useBoard();
   const w = useWorkspace();
   const [filter, setFilter] = useState('open');
   const [query, setQuery] = useState('');
-  const counts = useMemo(() => {
-    const c = { open: 0, done: 0, archived: 0, all: w.budgetList.length };
-    for (const b of w.budgetList) c[b.status || 'open'] = (c[b.status || 'open'] || 0) + 1;
-    return c;
+  const [person, setPersonState] = useState(() => loadPerson(boardId));
+  const setPerson = (v) => {
+    setPersonState(v);
+    savePerson(boardId, v);
+  };
+  const people = useMemo(() => {
+    const m = new Map();
+    for (const b of w.budgetList) {
+      const o = ownerOf(b);
+      if (!o) continue;
+      const k = o.toLowerCase();
+      const cur = m.get(k) || { name: o, n: 0 };
+      cur.n++;
+      m.set(k, cur);
+    }
+    return [...m.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   }, [w.budgetList]);
+  const personOn = person && people.some((x) => x.name.toLowerCase() === person.toLowerCase()) ? person : '';
+  const mine = (b) => !personOn || ownerOf(b).toLowerCase() === personOn.toLowerCase();
+  const counts = useMemo(() => {
+    const c = { open: 0, done: 0, archived: 0, all: 0 };
+    for (const b of w.budgetList) {
+      if (!mine(b)) continue;
+      c.all++;
+      c[b.status || 'open'] = (c[b.status || 'open'] || 0) + 1;
+    }
+    return c;
+  }, [w.budgetList, personOn]);
   useEffect(() => {
     if (filter === 'open' && !counts.open && counts.all) setFilter('all');
   }, [counts.open, counts.all]);
   const q = normalize(query);
-  const list = w.budgetList.filter((b) => (filter === 'all' || (b.status || 'open') === filter) && (!q || normalize(`${b.name} ${b.createdBy || ''}`).includes(q)));
+  const list = w.budgetList.filter((b) => mine(b) && (filter === 'all' || (b.status || 'open') === filter) && (!q || normalize(`${b.name} ${ownerOf(b)} ${b.createdBy || ''}`).includes(q)));
+  const newBudget = () => ui.set({ newBudget: { mode: 'new', owner: personOn || me?.name || '' } });
 
   if (!w.loaded.budgets) {
     return (
@@ -62,7 +122,7 @@ export function BudgetsView() {
             Cada orçamento tem um nome (ex.: “Orçamento Priscila, reforma da cozinha”), a lista de materiais e as cotações. Tudo fica guardado aqui, para consultar quando precisar.
           </p>
           <div class="empty__actions">
-            <button class="btn btn--primary btn--lg" onClick={() => ui.set({ newBudget: { mode: 'new' } })}>
+            <button class="btn btn--primary btn--lg" onClick={newBudget}>
               <Icon i={Plus} />
               Novo orçamento
             </button>
@@ -79,11 +139,31 @@ export function BudgetsView() {
           <h2 class="h2">Orçamentos</h2>
           <p class="view__lede">Cada orçamento tem a própria lista de materiais, as cotações e o plano de compra.</p>
         </div>
-        <button class="btn btn--primary" onClick={() => ui.set({ newBudget: { mode: 'new' } })}>
+        <button class="btn btn--primary" onClick={newBudget}>
           <Icon i={Plus} />
           Novo orçamento
         </button>
       </div>
+      {people.length > 1 && (
+        <div class="people" role="group" aria-label="Orçamentos de quem">
+          <button class={`person ${!personOn ? 'is-on' : ''}`} aria-pressed={!personOn} onClick={() => setPerson('')}>
+            Todas as pessoas
+            <span class="fchip__n">{w.budgetList.length}</span>
+          </button>
+          {people.map((x) => {
+            const on = personOn.toLowerCase() === x.name.toLowerCase();
+            const isMe = me?.name && me.name.toLowerCase() === x.name.toLowerCase();
+            return (
+              <button key={x.name} class={`person ${on ? 'is-on' : ''}`} aria-pressed={on} onClick={() => setPerson(on ? '' : x.name)}>
+                <Avatar name={x.name} size={22} />
+                {x.name}
+                {isMe && <span class="person__me">você</span>}
+                <span class="fchip__n">{x.n}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       <div class="toolbar">
         <label class="search">
           <Icon i={Search} size={17} />
@@ -110,7 +190,11 @@ export function BudgetsView() {
         {list.map((b) => (
           <BudgetCard key={b.id} b={b} href={budgetHref(boardId, b.id)} />
         ))}
-        {!list.length && <p class="tbl__empty">Nenhum orçamento com esse filtro.</p>}
+        {!list.length && (
+          <p class="tbl__empty">
+            {personOn && !counts.all ? `${personOn} ainda não tem orçamentos.` : 'Nenhum orçamento com esse filtro.'}
+          </p>
+        )}
       </div>
     </section>
   );
@@ -165,11 +249,19 @@ function BudgetCard({ b, href }) {
       ) : (
         <p class="bcard__line muted">Abra para ver o resumo</p>
       )}
-      <p class="bcard__meta">
-        Criado por {b.createdBy || 'alguém'}
-        {b.createdAt ? ` em ${dateStr(b.createdAt)}` : ''}
-        {budgetActivity(b) > (b.createdAt || 0) + 60000 ? `; atualizado ${relTime(budgetActivity(b))}` : ''}
-      </p>
+      <div class="bcard__meta">
+        {ownerOf(b) && (
+          <span class="bcard__owner" title="Responsável">
+            <Avatar name={ownerOf(b)} size={20} />
+            {ownerOf(b)}
+          </span>
+        )}
+        <span>
+          {b.createdBy && b.createdBy.toLowerCase() !== ownerOf(b).toLowerCase() ? `criado por ${b.createdBy}` : 'criado'}
+          {b.createdAt ? ` em ${dateStr(b.createdAt)}` : ''}
+          {budgetActivity(b) > (b.createdAt || 0) + 60000 ? `; atualizado ${relTime(budgetActivity(b))}` : ''}
+        </span>
+      </div>
     </a>
   );
 }
@@ -286,10 +378,13 @@ function BudgetHeader({ budget, sub }) {
           />
         </div>
       </div>
-      <p class="bhead__meta">
-        Criado por {budget.createdBy || 'alguém'}
-        {budget.createdAt ? ` em ${dateStr(budget.createdAt)}` : ''}
-      </p>
+      <div class="bhead__meta">
+        <OwnerField budget={budget} />
+        <span>
+          Criado por {budget.createdBy || 'alguém'}
+          {budget.createdAt ? ` em ${dateStr(budget.createdAt)}` : ''}
+        </span>
+      </div>
       <nav class="subtabs" aria-label="Partes do orçamento">
         <a class={`subtab ${sub !== 'where' ? 'is-on' : ''}`} href={budgetHref(boardId, budget.id)} aria-current={sub !== 'where' ? 'page' : undefined}>
           Materiais e cotações
@@ -301,6 +396,63 @@ function BudgetHeader({ budget, sub }) {
         </a>
       </nav>
     </div>
+  );
+}
+
+/** Responsável pelo orçamento (quem compra): escolhe entre os nomes do quadro ou digita outro. */
+function OwnerField({ budget }) {
+  const { session, me } = useBoard();
+  const w = useWorkspace();
+  const value = ownerOf(budget);
+  const [draft, setDraft] = useState(value);
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focused.current) setDraft(value);
+  }, [value]);
+  const save = () => {
+    focused.current = false;
+    const v = draft.trim();
+    if (!v) setDraft(value);
+    else if (v !== value) session.actions.updateBudget(budget.id, { owner: v });
+  };
+  const listId = `owners-${budget.id}`;
+  return (
+    <label class="owner-field" title="Responsável pelo orçamento (quem compra)">
+      <span class="owner-field__label">Responsável</span>
+      {value && <Avatar name={draft || value} size={20} />}
+      <input
+        class="owner-field__input"
+        value={draft}
+        list={listId}
+        maxLength={60}
+        placeholder="quem compra"
+        aria-label="Responsável pelo orçamento"
+        onFocus={() => {
+          focused.current = true;
+        }}
+        onInput={(e) => setDraft(e.currentTarget.value)}
+        onChange={(e) => {
+          // escolher na lista já salva
+          setDraft(e.currentTarget.value);
+        }}
+        onBlur={save}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            setDraft(value);
+            focused.current = false;
+            setTimeout(() => e.target.blur());
+          }
+        }}
+        size={Math.max(8, (draft || '').length + 1)}
+      />
+      <datalist id={listId}>
+        {knownPeople(w, me).map((n) => (
+          <option key={n} value={n} />
+        ))}
+      </datalist>
+    </label>
   );
 }
 
@@ -404,10 +556,11 @@ export function NewBudgetDialog() {
 }
 
 function NewBudgetForm({ req }) {
-  const { session, ui, boardId } = useBoard();
+  const { session, ui, boardId, me } = useBoard();
   const w = useWorkspace();
   const from = req.fromId ? w.budgets[req.fromId] : null;
   const [name, setName] = useState(() => (req.mode === 'duplicate' && from ? `Cópia de ${from.name}` : ''));
+  const [owner, setOwner] = useState(() => req.owner || (req.mode === 'duplicate' && from ? ownerOf(from) : '') || me?.name || '');
   const [thenPaste, setThenPaste] = useState(true);
   const [busy, setBusy] = useState(false);
   const close = () => ui.set({ newBudget: null });
@@ -417,14 +570,15 @@ function NewBudgetForm({ req }) {
     setBusy(true);
     let id;
     try {
-      if (req.mode === 'duplicate') id = await session.actions.duplicateBudget(req.fromId, name.trim());
+      if (req.mode === 'duplicate') id = await session.actions.duplicateBudget(req.fromId, name.trim(), owner.trim());
       else if (req.mode === 'materials') {
         const mats = req.materialIds.map((mid) => w.materials[mid]).filter(Boolean);
         id = session.actions.createBudget({
           name: name.trim(),
+          owner: owner.trim(),
           items: mats.map((m) => ({ name: m.name, unit: m.unit || 'un', category: m.category || '', qty: m.lastQty || 1 })),
         });
-      } else id = session.actions.createBudget({ name: name.trim() });
+      } else id = session.actions.createBudget({ name: name.trim(), owner: owner.trim() });
     } catch (err) {
       console.error(err);
       toast('Não deu para criar o orçamento. Tente de novo.', { tone: 'bad' });
@@ -460,6 +614,16 @@ function NewBudgetForm({ req }) {
         <label class="field">
           <span class="field__label">Nome do orçamento</span>
           <input class="input" data-autofocus value={name} maxLength={160} placeholder="Ex.: Orçamento Priscila, reforma da cozinha" onInput={(e) => setName(e.currentTarget.value)} />
+        </label>
+        <label class="field">
+          <span class="field__label">Responsável (quem compra)</span>
+          <input class="input" value={owner} list="owners-new" maxLength={60} placeholder="Ex.: Priscila" onInput={(e) => setOwner(e.currentTarget.value)} />
+          <datalist id="owners-new">
+            {knownPeople(w, me).map((n) => (
+              <option key={n} value={n} />
+            ))}
+          </datalist>
+          <span class="field__hint">Cada compradora pode ver só os orçamentos dela, escolhendo o nome no topo da lista.</span>
         </label>
         {req?.mode === 'new' && (
           <label class="check-line">

@@ -13,7 +13,9 @@ import { BudgetsView, BudgetScreen, NewBudgetDialog } from './views/budgets.jsx'
 import { GeneralView, MaterialDrawer, AddToBudgetDialog } from './views/general.jsx';
 import { exportExcel, exportGeneral } from './lib/export-lazy.js';
 import { tabHref, budgetHref } from './routes.js';
-import { Share2, Ellipsis, FileSpreadsheet, ClipboardPaste, UserPen, SquarePen, Copy, MessageCircle, CloudOff, Check, LoaderCircle, Tag, RefreshCw } from 'lucide';
+import { LockScreen, PasswordDialog } from './views/lock.jsx';
+import { watchForUpdates, setFlush, safeReload, freshReload } from './lib/update.js';
+import { Share2, Ellipsis, FileSpreadsheet, ClipboardPaste, UserPen, SquarePen, Copy, MessageCircle, CloudOff, Check, LoaderCircle, Tag, RefreshCw, Lock, KeyRound, Sparkles } from 'lucide';
 
 const TABS = [
   ['orcamentos', 'Orçamentos'],
@@ -195,6 +197,8 @@ function BoardScreen({ route }) {
       name: false,
       newBudget: null,
       addToBudget: null,
+      password: false,
+      update: null, // versão nova do app disponível
       matView,
     });
     s.subscribe((st) => {
@@ -209,7 +213,25 @@ function BoardScreen({ route }) {
 
   useEffect(() => {
     if (getBackend().kind === 'local') Object.assign(window, { __orcSession: session, __orcBackend: getBackend() }); // só para testes locais
-    return () => session.dispose();
+    setFlush(() => session.flush());
+    // versão nova publicada: recarrega sozinho quando ninguém está mexendo e tudo já foi salvo
+    const updates = watchForUpdates({
+      onAvailable: (build) => ui.set({ update: build }),
+      isIdle: () => {
+        const u = ui.get();
+        if (u.itemId || u.supplierId || u.materialId || u.paste || u.share || u.name || u.newBudget || u.addToBudget || u.password) return false;
+        if (session.store.get().pending) return false;
+        const a = document.activeElement;
+        if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable)) return false;
+        return !document.querySelector('[role="dialog"], [role="alertdialog"]');
+      },
+      flush: () => session.flush(),
+    });
+    window.__orcUpdates = updates;
+    return () => {
+      updates.stop();
+      session.dispose();
+    };
   }, [session]);
 
   // abre/fecha o orçamento conforme a rota
@@ -241,6 +263,14 @@ function BoardScreen({ route }) {
   const ctx = useMemo(() => ({ session, ui, me, setMe: (name) => setMe(saveMe(name)), boardId, route }), [session, ui, me, route]);
 
   if (status === 'loading') return <Loading />;
+  if (status === 'locked')
+    return (
+      <>
+        <LockScreen session={session} />
+        <Toasts />
+      </>
+    );
+  if (status === 'outdated') return <Outdated session={session} />;
   if (status === 'notfound')
     return (
       <Problem title="Não encontramos este quadro" text="O link pode estar incompleto. Peça para quem mandou enviar de novo, copiando o link inteiro.">
@@ -263,6 +293,7 @@ function BoardScreen({ route }) {
     <BoardCtx.Provider value={ctx}>
       <div class="app">
         <Header />
+        <UpdateBanner />
         <main class="main" id="conteudo">
           {view === 'orcamentos' && <BudgetsView />}
           {view === 'materiais' && <GeneralView />}
@@ -276,6 +307,7 @@ function BoardScreen({ route }) {
         <NewBudgetDialog />
         <AddToBudgetDialog />
         <ShareDialog />
+        <PasswordDialog />
         <NameDialog open={!me} />
         <RenameDialog />
         <ConfirmHost />
@@ -307,6 +339,84 @@ function Problem({ title, text, children }) {
       <p class="muted center-screen__text">{text}</p>
       <div class="center-screen__actions">{children}</div>
       <Toasts />
+    </div>
+  );
+}
+
+/** Outra pessoa já usa uma versão mais nova (com dados num formato novo): atualiza antes de mexer. */
+function Outdated({ session }) {
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const key = 'orc:outdatedReload';
+    (async () => {
+      const ok = await session.flush(15000);
+      if (!alive) return;
+      let tried = 0;
+      try {
+        tried = Number(sessionStorage.getItem(key) || 0);
+      } catch {
+        /* ignore */
+      }
+      // evita ficar recarregando sem parar se o navegador insistir na versão velha
+      if (!ok || Date.now() - tried < 60000) {
+        setStuck(true);
+        return;
+      }
+      try {
+        sessionStorage.setItem(key, String(Date.now()));
+      } catch {
+        /* ignore */
+      }
+      freshReload();
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return (
+    <div class="center-screen" role="status">
+      {stuck ? (
+        <>
+          <h1 class="h2">Atualize a página</h1>
+          <p class="muted center-screen__text">Saiu uma versão nova do app e esta aba ainda está na antiga. Recarregue para continuar; nada do que foi feito se perde.</p>
+          <div class="center-screen__actions">
+            <button class="btn btn--primary" onClick={() => freshReload()}>
+              <Icon i={RefreshCw} />
+              Recarregar
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <Icon i={LoaderCircle} size={28} class="spin" />
+          <p>Atualizando o app…</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function UpdateBanner() {
+  const { ui } = useBoard();
+  const update = useStore(ui, (s) => s.update);
+  const [busy, setBusy] = useState(false);
+  if (!update) return null;
+  const go = async () => {
+    setBusy(true);
+    const ok = await safeReload(update);
+    if (!ok) {
+      setBusy(false);
+      toast('Ainda enviando alterações. Assim que terminar, tente de novo.', { tone: 'bad' });
+    }
+  };
+  return (
+    <div class="updatebar" role="status">
+      <Icon i={Sparkles} size={16} />
+      <span>Saiu uma versão nova do app. Ela entra sozinha quando ninguém estiver mexendo nesta aba.</span>
+      <button class="btn btn--sm" onClick={go} disabled={busy}>
+        {busy ? 'Atualizando…' : 'Atualizar agora'}
+      </button>
     </div>
   );
 }
@@ -347,6 +457,11 @@ function Header() {
             aria-label="Nome do quadro"
             title="Clique para renomear"
           />
+          {(w.board?.lockV || 0) > 0 && (
+            <button class="lockmark" onClick={() => ui.set({ password: true })} title="Quadro com senha" aria-label="Quadro com senha">
+              <Icon i={Lock} size={15} />
+            </button>
+          )}
         </div>
         <div class="top__end">
           <Presence />
@@ -362,6 +477,7 @@ function Header() {
               { label: inBudget ? 'Exportar este orçamento (Excel)' : 'Exportar lista geral e fornecedores (Excel)', icon: FileSpreadsheet, onClick: exportNow },
               inBudget && { label: 'Colar lista de materiais', icon: ClipboardPaste, onClick: () => ui.set({ paste: true }) },
               '-',
+              { label: (w.board?.lockV || 0) > 0 ? 'Senha do quadro (trocar ou tirar)' : 'Criar senha do quadro', icon: KeyRound, onClick: () => ui.set({ password: true }) },
               { label: me ? `Trocar meu nome (${me.name})` : 'Informar meu nome', icon: UserPen, onClick: () => ui.set({ name: true }) },
               { label: 'Criar outro quadro', icon: SquarePen, onClick: () => (location.hash = '#/novo') },
             ]}
@@ -465,7 +581,16 @@ function ShareDialog() {
   };
   return (
     <Dialog open={open} onClose={() => ui.set({ share: false })} title="Compartilhar" size="md">
-      <p class="dialog__text">Quem tiver o link consegue ver e editar o quadro inteiro, sem precisar de login. Mande só para quem vai cotar e decidir.</p>
+      {(w.board?.lockV || 0) > 0 ? (
+        <p class="dialog__text share-lock">
+          <Icon i={Lock} size={16} />
+          <span>Este quadro tem senha. Mande a senha separada do link (por exemplo, numa conversa diferente). Cada aparelho digita uma vez.</span>
+        </p>
+      ) : (
+        <p class="dialog__text">
+          Quem tiver o link consegue ver e editar o quadro inteiro. Mande só para quem vai cotar e decidir. Para mais segurança, crie uma senha no menu ⋯ (Criar senha do quadro).
+        </p>
+      )}
       {inBudget && (
         <div class="share-what" role="radiogroup" aria-label="O que compartilhar">
           <label class={`share-opt ${what === 'budget' ? 'is-on' : ''}`}>
