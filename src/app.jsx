@@ -181,7 +181,7 @@ function Start() {
               {boards.map((b) => (
                 <li key={b.id} class="myboard">
                   <a class="myboard__open" href={`#/${b.id}`}>
-                    <span class="myboard__name">{b.title || 'Quadro'}</span>
+                    <span class="myboard__name">{b.title || 'Último quadro aberto'}</span>
                     {b.at > 0 && <span class="myboard__when">aberto {relTime(b.at)}</span>}
                   </a>
                   <button class="icon-btn icon-btn--sm" aria-label={`Tirar ${b.title || 'este quadro'} deste aparelho`} title="Tirar deste aparelho" onClick={() => forget(b)}>
