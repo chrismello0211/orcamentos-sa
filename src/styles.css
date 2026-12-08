@@ -3813,6 +3813,75 @@ textarea.input--budget {
   background: var(--sheet);
 }
 
+/* ---------- instalar o app ---------- */
+.install {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.install__icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--marker);
+  color: var(--ink);
+}
+.install__steps {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: passo;
+}
+.install__steps li {
+  position: relative;
+  padding: 9px 0 9px 36px;
+  border-top: 1px solid var(--line-2);
+  font-size: 14.5px;
+  line-height: 1.45;
+  counter-increment: passo;
+}
+.install__steps li::before {
+  content: counter(passo);
+  position: absolute;
+  left: 0;
+  top: 9px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--pen-soft);
+  color: var(--pen);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.install__glyph {
+  display: inline-block;
+  vertical-align: -3px;
+  color: var(--pen);
+}
+.install__note {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.landing__foot a {
+  color: var(--pen);
+  font-weight: 600;
+}
+
+/* aparelhos com entalhe (iPhone deitado, app instalado) */
+body {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+.top {
+  padding-top: env(safe-area-inset-top);
+}
+
 /* ---------- Celular ---------- */
 @media (max-width: 760px) {
   body {
@@ -3857,8 +3926,14 @@ textarea.input--budget {
     margin-top: 0;
   }
   .tab {
-    padding: 8px 10px 10px;
+    flex: 1 0 auto;
+    justify-content: center;
+    gap: 5px;
+    padding: 8px 6px 10px;
     font-size: 14px;
+  }
+  .tab__n {
+    padding: 1px 6px;
   }
   .main {
     padding: 14px 12px 96px;
@@ -3895,7 +3970,24 @@ textarea.input--budget {
   .toolbar__end {
     width: 100%;
     margin-left: 0;
+    flex-wrap: wrap;
     justify-content: space-between;
+    row-gap: 10px;
+  }
+  .toolbar__end > .select {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .toolbar__end > .segmented {
+    flex: 1 1 100%;
+  }
+  .sort {
+    flex: none;
+    max-width: 50%;
+  }
+  .sort .select--bare {
+    min-width: 0;
+    max-width: 100%;
   }
   .sheet {
     border-radius: 14px;
@@ -3925,8 +4017,11 @@ textarea.input--budget {
   .cell--best {
     grid-area: best;
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: baseline;
-    gap: 8px;
+    column-gap: 8px;
+    row-gap: 2px;
+    min-width: 0;
     text-align: left;
   }
   .cell--decision {
@@ -4336,5 +4431,120 @@ textarea.input--budget {
   .updatebar,
   .people {
     display: none !important;
+  }
+}
+
+@media (max-width: 380px) {
+  .tab__n {
+    display: none;
+  }
+}
+
+/* ---------- Tablets em pé (e telas médias) ----------
+   A tabela de materiais e a lista geral viram cartões largos: nada some para a direita. */
+@media (min-width: 761px) and (max-width: 1100px) {
+  .tbl__head {
+    display: none;
+  }
+  .row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'name qty' 'quotes quotes' 'best decision';
+    column-gap: 18px;
+    row-gap: 10px;
+    padding: 14px 18px 14px 22px;
+  }
+  .tbl--appr .row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: 'name qty appr' 'quotes quotes quotes' 'best best decision';
+  }
+  .row::before {
+    top: 14px;
+    bottom: 14px;
+  }
+  .cell--name {
+    grid-area: name;
+  }
+  .cell--qty {
+    grid-area: qty;
+  }
+  .cell--appr {
+    grid-area: appr;
+  }
+  .cell--appr::before {
+    content: 'Aprovado';
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  .cell--quotes {
+    grid-area: quotes;
+  }
+  .cell--best {
+    grid-area: best;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 10px;
+    row-gap: 2px;
+    min-width: 0;
+    text-align: left;
+  }
+  .cell--decision {
+    grid-area: decision;
+    justify-self: end;
+    text-align: right;
+  }
+
+  .gtbl__head,
+  .grow {
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+    column-gap: 16px;
+  }
+  .gtbl__head {
+    grid-template-areas: 'check name best';
+  }
+  .gtbl__head > :nth-child(1) {
+    grid-area: check;
+  }
+  .gtbl__head > :nth-child(2) {
+    grid-area: name;
+  }
+  .gtbl__head > :nth-child(3),
+  .gtbl__head > :nth-child(4) {
+    display: none;
+  }
+  .gtbl__head > :nth-child(5) {
+    grid-area: best;
+  }
+  .grow {
+    grid-template-areas: 'check name best' 'check used apr';
+    row-gap: 6px;
+  }
+  .grow > :nth-child(1) {
+    grid-area: check;
+  }
+  .grow > :nth-child(2) {
+    grid-area: name;
+  }
+  .grow > :nth-child(3) {
+    grid-area: used;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    font-size: 13px;
+    color: var(--ink-3);
+  }
+  .grow > :nth-child(4) {
+    grid-area: apr;
+    font-size: 13px;
+  }
+  .grow > :nth-child(4) > span:not(.muted)::before {
+    content: 'aprovado ';
+    color: var(--ink-3);
+  }
+  .grow > :nth-child(4) .muted {
+    display: none;
+  }
+  .grow > :nth-child(5) {
+    grid-area: best;
   }
 }

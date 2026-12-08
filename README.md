@@ -24,6 +24,8 @@ Esqueceram a senha? No Firebase Console → Firestore → `boards/<id>`, mude o 
 - **Fornecedores:** logotipo (enviado, colado ou o ícone do site), dimensão / setor (com filtro), telefone/WhatsApp, e-mail, endereço com mapa, prazo de entrega, antecedência mínima para pedir, forma de pagamento, se atende grandes quantidades, frete, pedido mínimo, desconto à vista e os últimos preços de cada loja.
 - **Excel:** de um orçamento (mapa de cotação, plano, cotações e catálogo com logotipos) ou geral (orçamentos, lista geral com o preço de cada loja e catálogo).
 - Mostra quem está com o quadro aberto e em qual orçamento, funciona offline (envia ao reconectar) e permite desfazer exclusões.
+- **Instalar como app (PWA):** no celular, tablet ou computador (menu ⋯ → Instalar o app no aparelho; no iPhone/iPad, Compartilhar → Adicionar à Tela de Início). O ícone abre direto no quadro onde foi instalado: num quadro, o manifesto é gerado com o endereço dele. Um service worker deixa o app abrir sem internet (páginas sempre buscadas na rede primeiro, para nunca prender numa versão velha; arquivos com hash ficam guardados). Quem abre o endereço do site sem o link do quadro vê "Abrir quadro", para colar o link recebido.
+- **Celular e tablet:** no celular a lista vira cartões; em tablets em pé (até ~1100 px) a tabela de materiais e a lista geral também viram cartões largos, sem colunas escondidas.
 - **Sempre na versão nova:** cada publicação gera um `version.json`. Uma aba aberta há dias confere de tempos em tempos e, havendo versão nova, recarrega sozinha quando ninguém está mexendo e tudo já foi salvo no servidor (ou na hora, pelo aviso "Atualizar agora"). Quando o formato dos dados muda, o app grava `appMin` no quadro e abas mais antigas se atualizam antes de gravar qualquer coisa. O deploy mantém os arquivos das últimas publicações, para uma aba antiga não quebrar ao pedir um pedaço do app.
 
 ## Desenvolvimento
@@ -34,7 +36,7 @@ npm test          # testes da lógica (preços, lista colada, combinações de l
 npm run build     # gera dist/
 ```
 
-Para testar sem Firebase, sirva `dist/` e abra com `?local` na URL (ex.: `http://localhost:8765/?local`). Nesse modo os dados ficam no navegador, as abas sincronizam entre si e as regras da senha são imitadas. Os testes de ponta a ponta em `scripts/` (Playwright) usam esse modo: `e2e-budgets.py` (orçamentos, lista geral, fornecedores, exportações e migração), `e2e-security.py` (senha, responsável, versão nova), `e2e.py`, `e2e-approvals.py`, `sync-test.py` e `first-visit.py`.
+Para testar sem Firebase, sirva `dist/` e abra com `?local` na URL (ex.: `http://localhost:8765/?local`). Nesse modo os dados ficam no navegador, as abas sincronizam entre si e as regras da senha são imitadas. Os testes de ponta a ponta em `scripts/` (Playwright) usam esse modo: `e2e-budgets.py` (orçamentos, lista geral, fornecedores, exportações e migração), `e2e-security.py` (senha, responsável, versão nova), `e2e-pwa.py` (instalação, sem internet, abrir pelo link), `shots-devices.py` (capturas em celulares e tablets), `e2e.py`, `e2e-approvals.py`, `sync-test.py` e `first-visit.py`.
 
 ### Publicar uma nova versão
 
@@ -79,6 +81,9 @@ src/
   views/suppliers.jsx     catálogo de fornecedores
   views/lock.jsx          tela da senha e criar/trocar/tirar a senha
   lib/update.js           versão nova: confere, avisa e recarrega quando é seguro
+  lib/pwa.js              instalar como app: service worker, manifesto do quadro, pedido de instalação
+  views/install.jsx       passo a passo de instalação para cada aparelho
+  sw/sw.template.js       service worker (o build preenche a versão e a lista de arquivos)
   lib/analysis.js         melhor preço, situação, resumo e otimização de lojas
   lib/paste.js            leitura de listas coladas (com cabeçalho)
   lib/import.js           leitura de arquivos .xlsx/.csv

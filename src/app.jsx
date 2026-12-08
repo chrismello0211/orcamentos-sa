@@ -14,8 +14,10 @@ import { GeneralView, MaterialDrawer, AddToBudgetDialog } from './views/general.
 import { exportExcel, exportGeneral } from './lib/export-lazy.js';
 import { tabHref, budgetHref } from './routes.js';
 import { LockScreen, PasswordDialog } from './views/lock.jsx';
+import { InstallDialog, startInstall } from './views/install.jsx';
+import { isStandalone, setBoardManifest } from './lib/pwa.js';
 import { watchForUpdates, setFlush, safeReload, freshReload } from './lib/update.js';
-import { Share2, Ellipsis, FileSpreadsheet, ClipboardPaste, UserPen, SquarePen, Copy, MessageCircle, CloudOff, Check, LoaderCircle, Tag, RefreshCw, Lock, KeyRound, Sparkles } from 'lucide';
+import { Share2, Ellipsis, FileSpreadsheet, ClipboardPaste, UserPen, SquarePen, Copy, MessageCircle, CloudOff, Check, LoaderCircle, Tag, RefreshCw, Lock, KeyRound, Sparkles, Download, Link2 } from 'lucide';
 
 const TABS = [
   ['orcamentos', 'Orçamentos'],
@@ -103,11 +105,93 @@ export function App() {
       if (last) location.replace(`#/${last}`);
     }
   }, [route.boardId, route.landing]);
-  if (!route.boardId) return <Landing />;
+  if (!route.boardId) return route.landing ? <Landing /> : <OpenBoard />;
   return <BoardScreen key={route.boardId} route={route} />;
 }
 
-/* ---------- tela inicial (criar quadro) ---------- */
+/* ---------- tela inicial sem quadro: abrir pelo link recebido ----------
+   Aparece em quem abre o endereço do site sem o link do quadro (e no app instalado no iPhone,
+   que guarda os dados à parte, caso ainda não saiba qual quadro abrir). */
+function hashFromLink(text) {
+  const t = String(text || '').trim();
+  const m = /#\/([A-Za-z0-9]{20,40}(?:\/[A-Za-z0-9/-]*)?)/.exec(t);
+  if (m) return `#/${m[1].replace(/\/+$/, '')}`;
+  if (/^[A-Za-z0-9]{20,40}$/.test(t)) return `#/${t}`;
+  return null;
+}
+
+function OpenBoard() {
+  const [link, setLink] = useState('');
+  const [error, setError] = useState('');
+  const last = lastBoard.get();
+  useEffect(() => {
+    document.title = 'Orçamentos';
+  }, []);
+  const open = (e) => {
+    e?.preventDefault();
+    const hash = hashFromLink(link);
+    if (!hash) {
+      setError('Esse não parece ser o link de um quadro. O link certo termina com #/ e um código comprido.');
+      return;
+    }
+    location.hash = hash;
+  };
+  return (
+    <div class="landing">
+      <div class="landing__card">
+        <span class="brand__mark brand__mark--lg" aria-hidden="true">
+          <Icon i={Tag} size={26} />
+        </span>
+        <h1 class="landing__title">Orçamentos</h1>
+        <p class="landing__lede">O quadro abre pelo link que você recebeu. Toque no link na conversa, ou copie e cole aqui:</p>
+        <form class="landing__form" onSubmit={open}>
+          <label class="field">
+            <span class="field__label">Link do quadro</span>
+            <input
+              class="input"
+              value={link}
+              inputMode="url"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellcheck={false}
+              placeholder="https://…/orcamentos-sa/#/…"
+              onInput={(e) => (setLink(e.currentTarget.value), setError(''))}
+              onPaste={(e) => {
+                const text = e.clipboardData?.getData('text');
+                const hash = hashFromLink(text);
+                if (hash) {
+                  e.preventDefault();
+                  setLink(text.trim());
+                  location.hash = hash;
+                }
+              }}
+            />
+          </label>
+          {error && (
+            <p class="lockcard__error" role="alert">
+              {error}
+            </p>
+          )}
+          <button class="btn btn--primary btn--lg" disabled={!link.trim()}>
+            <Icon i={Link2} />
+            Abrir quadro
+          </button>
+        </form>
+        {last && (
+          <a class="linklike landing__back" href={`#/${last}`}>
+            Voltar para o último quadro aberto
+          </a>
+        )}
+        <p class="landing__foot">
+          Vai começar do zero? <a href="#/novo">Criar um quadro novo</a>
+        </p>
+      </div>
+      <Toasts />
+    </div>
+  );
+}
+
+/* ---------- criar quadro ---------- */
 function Landing() {
   const me = loadMe();
   const [title, setTitle] = useState('Orçamentos SA');
@@ -198,6 +282,7 @@ function BoardScreen({ route }) {
       newBudget: null,
       addToBudget: null,
       password: false,
+      install: false,
       update: null, // versão nova do app disponível
       matView,
     });
@@ -219,7 +304,7 @@ function BoardScreen({ route }) {
       onAvailable: (build) => ui.set({ update: build }),
       isIdle: () => {
         const u = ui.get();
-        if (u.itemId || u.supplierId || u.materialId || u.paste || u.share || u.name || u.newBudget || u.addToBudget || u.password) return false;
+        if (u.itemId || u.supplierId || u.materialId || u.paste || u.share || u.name || u.newBudget || u.addToBudget || u.password || u.install) return false;
         if (session.store.get().pending) return false;
         const a = document.activeElement;
         if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable)) return false;
@@ -256,6 +341,10 @@ function BoardScreen({ route }) {
   useEffect(() => {
     if (status === 'ready') lastBoard.set(boardId);
   }, [status]);
+  // instalar como app a partir deste quadro: o ícone abre direto nele
+  useEffect(() => {
+    setBoardManifest(boardId, title);
+  }, [boardId, title]);
   useEffect(() => {
     document.title = budgetName ? `${budgetName} | ${title || 'Orçamentos'}` : title ? `${title} | Orçamentos` : 'Orçamentos';
   }, [title, budgetName]);
@@ -308,6 +397,7 @@ function BoardScreen({ route }) {
         <AddToBudgetDialog />
         <ShareDialog />
         <PasswordDialog />
+        <InstallDialog />
         <NameDialog open={!me} />
         <RenameDialog />
         <ConfirmHost />
@@ -477,6 +567,7 @@ function Header() {
               { label: inBudget ? 'Exportar este orçamento (Excel)' : 'Exportar lista geral e fornecedores (Excel)', icon: FileSpreadsheet, onClick: exportNow },
               inBudget && { label: 'Colar lista de materiais', icon: ClipboardPaste, onClick: () => ui.set({ paste: true }) },
               '-',
+              ...(isStandalone() ? [] : [{ label: 'Instalar o app no aparelho', icon: Download, onClick: () => startInstall(ui) }]),
               { label: (w.board?.lockV || 0) > 0 ? 'Senha do quadro (trocar ou tirar)' : 'Criar senha do quadro', icon: KeyRound, onClick: () => ui.set({ password: true }) },
               { label: me ? `Trocar meu nome (${me.name})` : 'Informar meu nome', icon: UserPen, onClick: () => ui.set({ name: true }) },
               { label: 'Criar outro quadro', icon: SquarePen, onClick: () => (location.hash = '#/novo') },

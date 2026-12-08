@@ -51,6 +51,15 @@ await fs.writeFile(`${OUT}/index.html`, html);
 await fs.cp('public', OUT, { recursive: true });
 await fs.writeFile(`${OUT}/.nojekyll`, '');
 await fs.writeFile(`${OUT}/version.json`, JSON.stringify({ build: BUILD }));
+
+// service worker: abre sem internet e instala como app; lista o que já fica guardado
+// o gerador de Excel (grande) entra no cache só quando alguém usa
+const isExcel = (o) => Object.keys(result.metafile.outputs[o].inputs || {}).some((i) => i.includes('node_modules/exceljs'));
+const precache = ['./', 'manifest.webmanifest', 'favicon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'].concat(
+  outputs.filter((o) => /\.(js|css|woff2)$/.test(o) && !isExcel(o)).map(rel),
+);
+const sw = (await fs.readFile('src/sw/sw.template.js', 'utf8')).replaceAll('__BUILD__', BUILD).replace('__PRECACHE__', JSON.stringify(precache));
+await fs.writeFile(`${OUT}/sw.js`, sw);
 console.log(`versão ${BUILD}`);
 
 const sizes = await Promise.all(
