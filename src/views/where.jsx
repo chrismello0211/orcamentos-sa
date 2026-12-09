@@ -5,6 +5,14 @@ import { Icon, NumberField, toast, confirmAction } from '../ui/kit.jsx';
 import { money, cents, plural, joinPt, dateStr } from '../lib/format.js';
 
 const freightText = (c) => (!c.freightKnown ? 'não informado' : c.freight === 0 ? 'grátis' : cents(c.freight));
+
+/** De onde veio o frete quando não é o do cadastro da loja. */
+function freightSource(d, supplierId) {
+  const s = d.costSuppliers?.[supplierId];
+  if (!s?.freightFrom) return '';
+  const doc = s.freightDocId ? d.docs?.[s.freightDocId] : null;
+  return doc?.number ? ` (do orçamento nº ${doc.number})` : s.freightFrom === 'doc' ? ' (do orçamento lido)' : ' (deste orçamento)';
+}
 import { qtyLabel, unitShort } from '../lib/units.js';
 import { optimize, planFromDecisions, qtyOf, toCents, overApproved } from '../lib/analysis.js';
 import { ApprovalNote } from './materials.jsx';
@@ -16,8 +24,8 @@ export function WhereView() {
   const { session, ui, boardId } = useBoard();
   const d = useDerived();
   const extra = d.board?.extraOrderCost || 0;
-  const result = useMemo(() => optimize({ items: d.itemList, suppliers: d.suppliers, index: d.index, extraOrderCost: extra }), [d, extra]);
-  const plan = useMemo(() => planFromDecisions({ items: d.itemList, suppliers: d.suppliers, index: d.index, tolerancePct: d.tolerance }), [d]);
+  const result = useMemo(() => optimize({ items: d.itemList, suppliers: d.costSuppliers, index: d.index, extraOrderCost: extra }), [d, extra]);
+  const plan = useMemo(() => planFromDecisions({ items: d.itemList, suppliers: d.costSuppliers, index: d.index, tolerancePct: d.tolerance }), [d]);
   const complete = result.perK.filter((o) => o.complete);
   const recK = result.recommended?.used ?? null;
   const [selK, setSelK] = useState(recK);
@@ -107,7 +115,7 @@ export function WhereView() {
                 <span class="store-chip__name">{name(st.supplierId)}</span>
                 <span class="store-chip__meta">
                   {plural(st.count, 'item', 'itens')}, <span class="num">{cents(st.total)}</span>
-                  {st.freightKnown ? `, frete ${freightText(st)}` : ''}
+                  {st.freightKnown ? `, frete ${freightText(st)}${freightSource(d, st.supplierId)}` : ''}
                 </span>
                 {!st.minOk && <span class="tag tag--bad">abaixo do mínimo</span>}
               </li>
@@ -378,6 +386,7 @@ function Plan({ plan, d }) {
             <span>
               Frete{' '}
               <span class="num">{freightText(g)}</span>
+              {freightSource(d, g.supplierId) && <span class="muted">{freightSource(d, g.supplierId)}</span>}
             </span>
             {g.toFreeShipping > 0 && <span class="pgroup__tip">Faltam {cents(g.toFreeShipping)} para o frete grátis</span>}
             {!g.minOk && <span class="pgroup__warn">Abaixo do pedido mínimo: faltam {cents(g.toMinOrder)}</span>}

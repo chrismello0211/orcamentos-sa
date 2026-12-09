@@ -9,7 +9,8 @@ import { exportExcel } from '../lib/export-lazy.js';
 import { tabHref, budgetHref } from '../routes.js';
 import { MaterialsView } from './materials.jsx';
 import { WhereView } from './where.jsx';
-import { Plus, Search, X, ArrowLeft, Ellipsis, ClipboardPaste, FileSpreadsheet, Copy, Trash2, FolderOpen, LoaderCircle, ShieldAlert, ListPlus } from 'lucide';
+import { Plus, Search, X, ArrowLeft, Ellipsis, ClipboardPaste, FileSpreadsheet, Copy, Trash2, FolderOpen, LoaderCircle, ShieldAlert, ListPlus, FileScan, Files } from 'lucide';
+import { openImport, useDocDrop, DropHint } from './import-doc.jsx';
 
 export const STATUS = {
   open: 'Em andamento',
@@ -274,6 +275,8 @@ export function BudgetScreen({ budgetId, sub }) {
   const budget = w.budgets[budgetId];
   const state = useStore(session.store, (s) => (s.budgetId === budgetId ? s.budgetState : 'loading'));
   useBudgetSummary(budgetId);
+  // soltar um PDF/foto ou colar um print em qualquer lugar do orçamento abre a leitura
+  const dropping = useDocDrop(!!budget && state === 'ready');
 
   if (!w.loaded.budgets) {
     return (
@@ -300,6 +303,7 @@ export function BudgetScreen({ budgetId, sub }) {
   }
   return (
     <>
+      {dropping && <DropHint />}
       <BudgetHeader budget={budget} sub={sub} />
       {state !== 'ready' ? (
         <div class="center-block" role="status">
@@ -353,6 +357,12 @@ function BudgetHeader({ budget, sub }) {
       <div class="bhead__row">
         <TitleField value={budget.name} onSave={(v) => a.updateBudget(budget.id, { name: v })} />
         <div class="bhead__tools">
+          <button class="btn btn--primary bhead__read" onClick={() => openImport(ui)} title="Ler o PDF, a foto ou o print do orçamento de uma loja">
+            <Icon i={FileScan} size={17} />
+            <span>
+              Ler orçamento<span class="bhead__read-more"> da loja</span>
+            </span>
+          </button>
           <label class={`status-select bs-${status}`}>
             <span class={`dot bs-${status}`} />
             <select class="select select--sm" value={status} onChange={(e) => a.updateBudget(budget.id, { status: e.currentTarget.value })} aria-label="Situação do orçamento">
@@ -368,6 +378,8 @@ function BudgetHeader({ budget, sub }) {
             icon={Ellipsis}
             buttonClass="icon-btn icon-btn--bordered"
             items={[
+              { label: 'Ler orçamento da loja (PDF ou foto)', icon: FileScan, onClick: () => openImport(ui) },
+              ...(d.docList.length ? [{ label: `Documentos lidos (${d.docList.length})`, icon: Files, onClick: () => ui.set({ docs: true }) }] : []),
               { label: 'Colar lista de materiais', icon: ClipboardPaste, onClick: () => ui.set({ paste: true }) },
               { label: 'Adicionar da lista geral', icon: ListPlus, onClick: () => ui.set({ addToBudget: { mode: 'pick', budgetId: budget.id } }) },
               { label: 'Exportar este orçamento (Excel)', icon: FileSpreadsheet, onClick: exportNow },
@@ -520,7 +532,7 @@ function useBudgetSummary(budgetId) {
   };
   useEffect(() => {
     if (state !== 'ready' || !d.budget || d.budget.id !== budgetId) return undefined;
-    const summary = budgetSummary({ items: d.itemList, quotes: d.quoteList, suppliers: d.suppliers, tolerancePct: d.tolerance, target: d.target, index: d.index });
+    const summary = budgetSummary({ items: d.itemList, quotes: d.quoteList, suppliers: d.costSuppliers, tolerancePct: d.tolerance, target: d.target, index: d.index });
     if (!summary.activityAt) summary.activityAt = d.budget.createdAt || 0;
     const prev = d.budget.summary || {};
     if (Object.keys(summary).every((k) => prev[k] === summary[k])) {

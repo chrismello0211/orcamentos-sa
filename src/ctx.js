@@ -10,13 +10,14 @@ export const useBoard = () => useContext(BoardCtx);
 /** Dados derivados do quadro (listas ordenadas, índice de cotações, situação). */
 export function useDerived() {
   const { session } = useBoard();
-  const { items, suppliers, quotes, board, budget, materials } = useStore(session.store, (s) => ({
+  const { items, suppliers, quotes, board, budget, materials, docs } = useStore(session.store, (s) => ({
     items: s.items,
     suppliers: s.suppliers,
     quotes: s.quotes,
     board: s.board,
     budget: s.budgetId ? s.budgets[s.budgetId] || null : null,
     materials: s.materials,
+    docs: s.docs,
   }));
   return useMemo(() => {
     const itemList = Object.values(items).sort((a, b) => (a.order || 0) - (b.order || 0) || String(a.id).localeCompare(String(b.id)));
@@ -59,6 +60,8 @@ export function useDerived() {
       }
     }
     const supplierList = Object.values(suppliers).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+    const costSuppliers = withBudgetFreight(suppliers, budget?.freights);
+    const docList = Object.values(docs || {}).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     const categories = [...new Set(itemList.map((i) => i.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
     const knownNames = [...new Set([...itemList, ...quoteList, ...supplierList].flatMap((d) => [d.createdBy, d.updatedBy]).filter(Boolean))];
     return {
@@ -85,8 +88,28 @@ export function useDerived() {
       authItems,
       approvedSum,
       approvedCount,
+      costSuppliers,
+      docs: docs || {},
+      docList,
     };
-  }, [items, suppliers, quotes, board, budget, materials]);
+  }, [items, suppliers, quotes, board, budget, materials, docs]);
+}
+
+/**
+ * Lojas com o frete deste orçamento (vindo do documento lido ou digitado no orçamento)
+ * no lugar do frete do cadastro. É o que vale para "Onde comprar" e para a planilha.
+ */
+export function withBudgetFreight(suppliers, freights) {
+  if (!freights || typeof freights !== 'object') return suppliers;
+  let out = null;
+  for (const [id, f] of Object.entries(freights)) {
+    const s = suppliers[id];
+    const v = Number(f?.value);
+    if (!s || !Number.isFinite(v) || v < 0) continue;
+    out = out || { ...suppliers };
+    out[id] = { ...s, freight: v, freeShippingFrom: null, freightFrom: f.docId ? 'doc' : 'budget', freightDocId: f.docId || null, catalogFreight: s.freight ?? null };
+  }
+  return out || suppliers;
 }
 
 /** Atividade mais recente de um orçamento (para ordenar a lista). */

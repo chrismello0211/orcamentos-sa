@@ -7,7 +7,8 @@ import { money, cents, normalize, parseNumber, num, plural, pct, moneyInput } fr
 import { qtyLabel, unitShort, cleanUnit, UNIT_SUGGESTIONS } from '../lib/units.js';
 import { bestOption, qtyOf, toCents, STATUS_LABEL, overApproved } from '../lib/analysis.js';
 import { parseList, fromFree } from '../lib/paste.js';
-import { Search, Plus, ClipboardPaste, List, Grid3x3, Check, PackageCheck, StickyNote, X, Store, ArrowUpDown, FileUp, ListPlus, Lightbulb } from 'lucide';
+import { Search, Plus, ClipboardPaste, List, Grid3x3, Check, PackageCheck, StickyNote, X, Store, ArrowUpDown, FileUp, ListPlus, Lightbulb, FileScan } from 'lucide';
+import { openImport } from './import-doc.jsx';
 import { fileToText } from '../lib/import.js';
 
 const FILTERS = [
@@ -411,6 +412,10 @@ function EmptyMaterials() {
           <button class="btn btn--primary btn--lg" onClick={() => ui.set({ paste: true })}>
             <Icon i={ClipboardPaste} />
             Colar ou importar lista
+          </button>
+          <button class="btn btn--lg" onClick={() => openImport(ui)}>
+            <Icon i={FileScan} />
+            Ler orçamento de uma loja
           </button>
           {w.materialList.length > 0 && d.budget && (
             <button class="btn btn--lg" onClick={() => ui.set({ addToBudget: { mode: 'pick', budgetId: d.budget.id } })}>

@@ -28,6 +28,7 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import { firebaseConfig } from '../firebase-config.js';
+import { ensureAppCheck } from '../lib/appcheck.js';
 
 let instance = null;
 
@@ -83,6 +84,18 @@ export function firestoreBackend() {
   });
 
   const ref = (path) => doc(db, path);
+
+  // Arquivos (PDFs e fotos dos orçamentos): Cloud Storage, baixado só quando alguém usa.
+  let storageP = null;
+  const storage = () => {
+    if (!storageP) {
+      storageP = Promise.all([import('firebase/storage'), ensureAppCheck(), ready]).then(([m]) => ({ m, st: m.getStorage(app) }));
+      storageP.catch(() => {
+        storageP = null;
+      });
+    }
+    return storageP;
+  };
 
   const toOps = (b, op) => {
     if (op.op === 'set') b.set(ref(op.path), op.data, op.merge ? { merge: true } : {});
@@ -141,6 +154,22 @@ export function firestoreBackend() {
         },
         onError,
       );
+    },
+    async putFile(path, blob, contentType) {
+      const { m, st } = await storage();
+      await m.uploadBytes(m.ref(st, path), blob, { contentType: contentType || blob.type || 'application/octet-stream' });
+    },
+    async fileUrl(path) {
+      const { m, st } = await storage();
+      return m.getDownloadURL(m.ref(st, path));
+    },
+    async delFile(path) {
+      const { m, st } = await storage();
+      try {
+        await m.deleteObject(m.ref(st, path));
+      } catch (err) {
+        if (err?.code !== 'storage/object-not-found') throw err;
+      }
     },
     set: (path, data, merge) => setDoc(ref(path), data, merge ? { merge: true } : {}),
     update: (path, data) => updateDoc(ref(path), data),

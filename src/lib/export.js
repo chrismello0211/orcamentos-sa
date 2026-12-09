@@ -55,7 +55,7 @@ export async function exportExcel(d, title) {
   wb.creator = 'Orçamentos';
   wb.created = new Date();
   const items = d.itemList;
-  const suppliers = d.suppliers;
+  const suppliers = d.costSuppliers || d.suppliers;
   const tol = Number.isFinite(d.tolerance) ? d.tolerance : 10;
   const index = d.index || buildIndex(items, suppliers, d.quoteList, tol);
   const hasApproval = items.some((it) => approvalOf(it, tol));

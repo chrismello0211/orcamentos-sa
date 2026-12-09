@@ -9,3 +9,8 @@ export const firebaseConfig = {
   messagingSenderId: '701000016204',
   appId: '1:701000016204:web:7133a60a031b34f20f2fe9',
 };
+
+// Chave do site no reCAPTCHA Enterprise (pública, como as de cima). Com ela, o App Check
+// prova para o Firebase que os pedidos vêm deste site — é o que protege a leitura com IA
+// e os arquivos guardados. Vazia: leitura automática desligada (dá para digitar à mão).
+export const appCheckSiteKey = '';

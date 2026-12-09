@@ -50,7 +50,20 @@ service cloud.firestore {
     function validQuote() {
       return d().size() <= 30
         && reqStr('itemId', 64) && reqStr('supplierId', 64) && optNum('price')
-        && optStr('availability', 20) && optStr('url', 1000) && optStr('notes', 2000) && meta();
+        && optStr('availability', 20) && optStr('url', 1000) && optStr('notes', 2000)
+        && optStr('docId', 64) && optNum('docQty') && optStr('docUnit', 40) && optStr('docDesc', 500)
+        && meta();
+    }
+    // Documento lido (orçamento, proposta ou nota de uma loja): o que veio nele e os arquivos.
+    function validDoc() {
+      return d().size() <= 40
+        && reqStr('supplierId', 64) && optStr('type', 20) && optStr('number', 60)
+        && optStr('date', 10) && optStr('validUntil', 10) && optStr('payment', 200)
+        && optStr('delivery', 200) && optNum('subtotal') && optNum('discount') && optNum('freight')
+        && optNum('total') && optNum('goodsSum') && optStr('model', 40)
+        && (!has('lines') || (d().lines is list && d().lines.size() <= 200))
+        && (!has('files') || (d().files is list && d().files.size() <= 10))
+        && meta();
     }
 
     match /boards/{boardId} {
@@ -85,7 +98,7 @@ service cloud.firestore {
         allow read, delete: if canUse(boardId);
         allow create, update: if canUse(boardId) && d().size() <= 30
           && reqStr('name', 160) && optStr('status', 20) && optStr('notes', 2000)
-          && optStr('owner', 60) && meta();
+          && optStr('owner', 60) && (!has('freights') || d().freights is map) && meta();
 
         match /items/{id} {
           allow read, delete: if canUse(boardId);
@@ -94,6 +107,10 @@ service cloud.firestore {
         match /quotes/{id} {
           allow read, delete: if canUse(boardId);
           allow create, update: if canUse(boardId) && validQuote();
+        }
+        match /docs/{id} {
+          allow read, delete: if canUse(boardId);
+          allow create, update: if canUse(boardId) && validDoc();
         }
       }
 
@@ -114,7 +131,7 @@ service cloud.firestore {
           && optNum('discountPct') && optStr('leadTime', 120) && optStr('payment', 300)
           && optStr('notes', 5000) && optStr('email', 200) && optStr('address', 500)
           && optStr('orderAdvance', 120) && optStr('bulk', 20) && optStr('logo', 200000)
-          && optStr('sector', 120) && meta();
+          && optStr('sector', 120) && optStr('cnpj', 30) && optStr('contact', 120) && meta();
       }
 
       match /presence/{id} {

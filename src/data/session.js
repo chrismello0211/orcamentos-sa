@@ -121,6 +121,8 @@ function cleanSupplier(d) {
   const out = {};
   if ('name' in d) out.name = str(d.name, 120) || 'Sem nome';
   for (const k of ['phone']) if (k in d) out[k] = str(d[k], 60);
+  for (const k of ['cnpj']) if (k in d) out[k] = str(d[k], 30);
+  for (const k of ['contact']) if (k in d) out[k] = str(d[k], 120);
   for (const k of ['url']) if (k in d) out[k] = str(d[k], 1000);
   for (const k of ['email']) if (k in d) out[k] = str(d[k], 200);
   for (const k of ['address']) if (k in d) out[k] = str(d[k], 500);
@@ -139,6 +141,46 @@ function cleanQuote(d) {
   if ('availability' in d) out.availability = ['ok', 'order', 'out'].includes(d.availability) ? d.availability : 'ok';
   if ('url' in d) out.url = str(d.url, 1000);
   if ('notes' in d) out.notes = str(d.notes, 2000);
+  // de onde veio (orçamento lido): documento, quantidade e unidade da loja, descrição como ela escreveu
+  if ('docId' in d) out.docId = d.docId ? str(d.docId, 64) : null;
+  if ('docQty' in d) out.docQty = numOrNull(d.docQty);
+  if ('docUnit' in d) out.docUnit = d.docUnit ? str(d.docUnit, 40) : null;
+  if ('docDesc' in d) out.docDesc = str(d.docDesc, 500);
+  return out;
+}
+
+const DOC_TYPES = ['orcamento', 'proposta', 'pedido', 'nota_fiscal', 'cupom', 'recibo', 'mensagem', 'tabela_precos', 'outro'];
+const LINE_ACTIONS = ['quote', 'new', 'skip', 'freight'];
+
+/** Registro de um documento lido (orçamento, proposta, nota) guardado no orçamento. */
+function cleanDocRecord(d) {
+  const out = {};
+  if ('type' in d) out.type = DOC_TYPES.includes(d.type) ? d.type : 'outro';
+  for (const k of ['number']) if (k in d) out[k] = str(d[k], 60);
+  for (const k of ['date', 'validUntil']) if (k in d) out[k] = /^\d{4}-\d{2}-\d{2}$/.test(d[k] || '') ? d[k] : null;
+  for (const k of ['payment', 'delivery']) if (k in d) out[k] = str(d[k], 200);
+  for (const k of ['subtotal', 'discount', 'freight', 'total', 'goodsSum']) if (k in d) out[k] = numOrNull(d[k]);
+  if ('model' in d) out.model = str(d.model, 40);
+  if ('lines' in d) {
+    out.lines = (Array.isArray(d.lines) ? d.lines : []).slice(0, 200).map((l) => ({
+      desc: str(l.desc, 300),
+      code: str(l.code, 60),
+      qty: numOrNull(l.qty),
+      unit: str(l.unit, 40),
+      unitPrice: numOrNull(l.unitPrice),
+      total: numOrNull(l.total),
+      action: LINE_ACTIONS.includes(l.action) ? l.action : 'skip',
+      itemId: l.itemId ? str(l.itemId, 64) : null,
+    }));
+  }
+  if ('files' in d) {
+    out.files = (Array.isArray(d.files) ? d.files : []).slice(0, 10).map((f) => ({
+      path: str(f.path, 300),
+      name: str(f.name, 160),
+      type: str(f.type, 100),
+      size: numOrNull(f.size),
+    }));
+  }
   return out;
 }
 
@@ -163,6 +205,7 @@ export function openBoard({ backend, boardId, getMe, onError }) {
     budgetState: 'idle', // idle | loading | ready
     items: {},
     quotes: {},
+    docs: {},
     pending: false,
     fromCache: true,
     flash: {},
@@ -265,6 +308,7 @@ export function openBoard({ backend, boardId, getMe, onError }) {
   const bpath = (budgetId) => `${base}/budgets/${budgetId}`;
   const ip = (budgetId, id) => `${bpath(budgetId)}/items/${id}`;
   const qp = (budgetId, id) => `${bpath(budgetId)}/quotes/${id}`;
+  const dp = (budgetId, id) => `${bpath(budgetId)}/docs/${id}`;
   const active = () => store.get().budgetId;
   const summaryOf = (items, quotes = []) => {
     const st = store.get();
@@ -393,6 +437,7 @@ export function openBoard({ backend, boardId, getMe, onError }) {
       presence: {},
       items: {},
       quotes: {},
+      docs: {},
       loaded: { budgets: false, suppliers: false, materials: false },
       budgetState: B ? 'loading' : 'idle',
     });
@@ -487,9 +532,32 @@ export function openBoard({ backend, boardId, getMe, onError }) {
     budgetUnsubs = [];
     budgetUnsubs.push(backend.watchColl(`${bpath(budgetId)}/items`, onColl('items', { budget: budgetId }), listenError));
     budgetUnsubs.push(backend.watchColl(`${bpath(budgetId)}/quotes`, onColl('quotes', { budget: budgetId }), listenError));
+    // documentos lidos: se as regras do banco ainda não conhecem esta parte, só fica sem a lista
+    budgetUnsubs.push(backend.watchColl(`${bpath(budgetId)}/docs`, onColl('docs', { budget: budgetId }), (err) => console.warn('[orçamentos] documentos', err?.code || err)));
   };
 
   const restore = (docs) => backend.batch(docs.map(([path, data]) => ({ op: 'set', path, data }))).catch(fail('desfazer'));
+
+  const supplierDefaults = {
+    name: '',
+    phone: '',
+    cnpj: '',
+    contact: '',
+    email: '',
+    url: '',
+    address: '',
+    sector: '',
+    leadTime: '',
+    orderAdvance: '',
+    payment: '',
+    notes: '',
+    bulk: null,
+    logo: null,
+    freight: null,
+    freeShippingFrom: null,
+    minOrder: null,
+    discountPct: null,
+  };
 
   const itemDefaults = { name: '', spec: '', notes: '', category: '', unit: 'un', qty: 1, decision: null, bought: false, approved: null, approvedPer: 'total', materialId: null };
 
@@ -552,7 +620,8 @@ export function openBoard({ backend, boardId, getMe, onError }) {
       budgetUnsubs = [];
       delete pendingBy.items;
       delete pendingBy.quotes;
-      store.set({ budgetId, budgetState: budgetId ? 'loading' : 'idle', items: {}, quotes: {} });
+      delete pendingBy.docs;
+      store.set({ budgetId, budgetState: budgetId ? 'loading' : 'idle', items: {}, quotes: {}, docs: {} });
       if (!budgetId) return;
       backend.ready.then(() => {
         if (disposed || store.get().budgetId !== budgetId || !collsOn) return; // sem acesso ainda: abre quando liberar
@@ -616,24 +685,35 @@ export function openBoard({ backend, boardId, getMe, onError }) {
     async deleteBudget(budgetId) {
       const budget = store.get().budgets[budgetId];
       if (!budget) return () => {};
-      const [items, quotes] = await Promise.all([backend.getColl(`${bpath(budgetId)}/items`), backend.getColl(`${bpath(budgetId)}/quotes`)]);
+      const [items, quotes, docs] = await Promise.all([
+        backend.getColl(`${bpath(budgetId)}/items`),
+        backend.getColl(`${bpath(budgetId)}/quotes`),
+        backend.getColl(`${bpath(budgetId)}/docs`).catch(() => []),
+      ]);
       const mats = store.get().materials;
       const matIds = [...new Set(items.map((it) => it.data.materialId).filter((mid) => mid && mats[mid]))];
       await backend.batch([
         ...quotes.map((q) => ({ op: 'del', path: qp(budgetId, q.id) })),
         ...items.map((it) => ({ op: 'del', path: ip(budgetId, it.id) })),
+        ...docs.map((dd) => ({ op: 'del', path: dp(budgetId, dd.id) })),
         ...matIds.map((mid) => ({ op: 'update', path: p('materials', mid), data: { [`budgets.${budgetId}`]: backend.delField() } })),
         { op: 'del', path: bpath(budgetId) },
       ]);
-      return () =>
-        backend
+      // os arquivos originais só somem depois do tempo de desfazer
+      const files = docs.flatMap((dd) => (dd.data.files || []).map((f) => f.path)).filter(Boolean);
+      const later = files.length ? setTimeout(() => files.forEach((f) => backend.delFile?.(f).catch(() => {})), 20000) : null;
+      return () => {
+        clearTimeout(later);
+        return backend
           .batch([
             { op: 'set', path: bpath(budgetId), data: withoutId(budget) },
             ...items.map((it) => ({ op: 'set', path: ip(budgetId, it.id), data: it.data })),
             ...quotes.map((q) => ({ op: 'set', path: qp(budgetId, q.id), data: q.data })),
+            ...docs.map((dd) => ({ op: 'set', path: dp(budgetId, dd.id), data: dd.data })),
             ...matIds.map((mid) => ({ op: 'update', path: p('materials', mid), data: { [`budgets.${budgetId}`]: backend.now() } })),
           ])
           .catch(fail('desfazer'));
+      };
     },
 
     /** Cria uma cópia só com os materiais (sem cotações nem escolhas). */
@@ -842,29 +922,159 @@ export function openBoard({ backend, boardId, getMe, onError }) {
       return done;
     },
 
+    /* ----- orçamento lido de um documento da loja ----- */
+    /**
+     * Grava a conferência de um documento lido: a loja (nova ou completada), materiais novos,
+     * as cotações, o frete deste orçamento e o registro do documento.
+     * supplier: { id } para loja do cadastro (com `patch` opcional) ou { data } para cadastrar.
+     * lines: [{ key, action: 'quote'|'new'|'skip'|'freight', itemId, item: {name, qty, unit}, price, notes, docQty, docUnit, docDesc }]
+     * Devolve { docId, supplierId, saved, created, done } (done: promessa da gravação).
+     */
+    importDocument({ supplier, lines, doc = {}, freight = null }) {
+      const B = active();
+      const s = store.get();
+      if (!B) throw new Error('sem orçamento aberto');
+      const ops = [];
+      let supplierId = supplier?.id && s.suppliers[supplier.id] ? supplier.id : null;
+      if (!supplierId) {
+        supplierId = backend.newId(`${base}/suppliers`);
+        ops.push({ op: 'set', path: p('suppliers', supplierId), data: { ...supplierDefaults, ...cleanSupplier(supplier?.data || {}), ...meta(true) } });
+      } else if (supplier.patch && Object.keys(supplier.patch).length) {
+        ops.push({ op: 'update', path: p('suppliers', supplierId), data: { ...cleanSupplier(supplier.patch), ...meta(false) } });
+      }
+      const docId = backend.newId(`${bpath(B)}/docs`);
+      const now = backend.now();
+      const t0 = Date.now();
+      const newOnes = lines.filter((l) => l.action === 'new' && l.item?.name);
+      const itemOf = new Map();
+      if (newOnes.length) {
+        const { ops: mops, ids } = materialOps(
+          newOnes.map((l) => l.item),
+          B,
+        );
+        ops.push(...mops);
+        newOnes.forEach((l, i) => {
+          const itemId = backend.newId(`${bpath(B)}/items`);
+          itemOf.set(l.key, { itemId, materialId: ids[i] });
+          ops.push({ op: 'set', path: ip(B, itemId), data: { ...itemDefaults, ...cleanItem({ ...l.item, materialId: ids[i] }), order: t0 + i, ...meta(true) } });
+        });
+      }
+      let saved = 0;
+      for (const l of lines) {
+        if (l.action !== 'quote' && l.action !== 'new') continue;
+        const created = itemOf.get(l.key);
+        const itemId = created ? created.itemId : l.itemId;
+        if (!itemId || (!created && !s.items[itemId])) continue;
+        const qid = `${itemId}_${supplierId}`;
+        const data = cleanQuote({ price: l.price, availability: 'ok', notes: l.notes || '', docId, docQty: l.docQty, docUnit: l.docUnit, docDesc: l.docDesc || '' });
+        if (s.quotes[qid]) ops.push({ op: 'update', path: qp(B, qid), data: { ...data, ...meta(false) } });
+        else ops.push({ op: 'set', path: qp(B, qid), data: { itemId, supplierId, price: null, availability: 'ok', url: '', notes: '', ...data, ...meta(true) } });
+        const mid = created ? created.materialId : s.items[itemId]?.materialId;
+        const price = numOrNull(l.price);
+        if (mid && price > 0) {
+          // material novo: a operação da lista geral está neste mesmo lote (merge); o que já existe: update
+          if (created || !s.materials[mid]) ops.push({ op: 'set', path: p('materials', mid), data: { prices: { [supplierId]: { price, at: now, budgetId: B } } }, merge: true });
+          else ops.push({ op: 'update', path: p('materials', mid), data: { [`prices.${supplierId}`]: { price, at: now, budgetId: B } } });
+        }
+        saved++;
+      }
+      const fv = numOrNull(freight?.value);
+      if (freight?.apply && fv != null && fv >= 0) {
+        ops.push({ op: 'update', path: bpath(B), data: { [`freights.${supplierId}`]: { value: fv, docId }, ...meta(false) } });
+      }
+      const main = backend.batch(ops);
+      main.catch(fail('salvar o orçamento lido'));
+      // linhas do registro apontam para os materiais (inclusive os criados agora)
+      const recLines = (doc.lines || []).map((l) => ({ ...l, itemId: l.itemId || itemOf.get(l.key)?.itemId || null }));
+      // o registro do documento vai à parte: se ele falhar, as cotações continuam salvas
+      const record = backend
+        .set(dp(B, docId), { supplierId, ...cleanDocRecord({ ...doc, lines: recLines, files: [] }), ...meta(true) })
+        .then(() => true)
+        .catch((err) => {
+          console.warn('[orçamentos] registro do documento', err?.code || err);
+          return false;
+        });
+      // done: true quando as cotações e o registro foram gravados (aí os arquivos podem ir)
+      return { docId, supplierId, budgetId: B, saved, created: newOnes.length, done: main.then(() => record, () => false) };
+    },
+
+    /** Guarda os arquivos originais (já enviados) no registro do documento. */
+    setDocFiles(budgetId, docId, files) {
+      return backend.update(dp(budgetId, docId), { files: cleanDocRecord({ files }).files });
+    },
+
+    /** Envia os arquivos originais do documento (PDF, fotos) e guarda no registro. */
+    async uploadDocFiles(budgetId, docId, files) {
+      if (!backend.putFile || !files?.length) return [];
+      const out = [];
+      for (const [i, f] of files.entries()) {
+        const safe = String(f.name || `arquivo-${i + 1}`)
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^\w.-]+/g, '_')
+          .slice(-80);
+        const path = `${base}/docs/${docId}/${i + 1}-${safe}`;
+        await backend.putFile(path, f.blob, f.type);
+        out.push({ path, name: f.name, type: f.type, size: f.blob.size });
+      }
+      await actions.setDocFiles(budgetId, docId, out);
+      return out;
+    },
+
+    /** Endereço para abrir um arquivo guardado. */
+    fileUrl(path) {
+      if (!backend.fileUrl) return Promise.reject(new Error('sem arquivos'));
+      return backend.fileUrl(path);
+    },
+
+    /**
+     * Apaga um documento lido e os preços que vieram dele (as cotações que ainda apontam
+     * para ele), como se a leitura não tivesse acontecido. Materiais criados continuam.
+     * Devolve "desfazer".
+     */
+    deleteDocRecord(docId) {
+      const B = active();
+      const s = store.get();
+      const rec = s.docs[docId];
+      if (!rec) return () => {};
+      const budget = s.budgets[B];
+      const freightOf = budget?.freights?.[rec.supplierId];
+      const dropFreight = freightOf && freightOf.docId === docId;
+      const qs = Object.values(s.quotes).filter((q) => q.docId === docId);
+      const ops = [{ op: 'del', path: dp(B, docId) }, ...qs.map((q) => ({ op: 'del', path: qp(B, q.id) }))];
+      // loja escolhida que dependia desses preços volta a ficar sem escolha
+      const undecide = qs.map((q) => s.items[q.itemId]).filter((it) => it && it.decision === rec.supplierId);
+      for (const it of undecide) ops.push({ op: 'update', path: ip(B, it.id), data: { decision: null, ...meta(false) } });
+      if (dropFreight) ops.push({ op: 'update', path: bpath(B), data: { [`freights.${rec.supplierId}`]: backend.delField() } });
+      backend.batch(ops).catch(fail('apagar o documento'));
+      const files = (rec.files || []).map((f) => f.path).filter(Boolean);
+      const later = files.length ? setTimeout(() => files.forEach((f) => backend.delFile?.(f).catch(() => {})), 15000) : null;
+      return () => {
+        clearTimeout(later);
+        backend
+          .batch([
+            { op: 'set', path: dp(B, docId), data: withoutId(rec) },
+            ...qs.map((q) => ({ op: 'set', path: qp(B, q.id), data: withoutId(q) })),
+            ...undecide.map((it) => ({ op: 'update', path: ip(B, it.id), data: { decision: rec.supplierId } })),
+            ...(dropFreight ? [{ op: 'update', path: bpath(B), data: { [`freights.${rec.supplierId}`]: freightOf } }] : []),
+          ])
+          .catch(fail('desfazer'));
+      };
+    },
+
+    /** Frete de uma loja só neste orçamento (null volta a usar o frete do cadastro). */
+    setBudgetFreight(supplierId, value) {
+      const B = active();
+      const v = numOrNull(value);
+      return backend
+        .update(bpath(B), { [`freights.${supplierId}`]: v == null ? backend.delField() : { value: v, docId: null }, ...meta(false) })
+        .catch(fail('salvar o frete'));
+    },
+
     /* ----- fornecedores ----- */
     addSupplier(data) {
       const id = backend.newId(`${base}/suppliers`);
-      const doc = {
-        name: '',
-        phone: '',
-        email: '',
-        url: '',
-        address: '',
-        sector: '',
-        leadTime: '',
-        orderAdvance: '',
-        payment: '',
-        notes: '',
-        bulk: null,
-        logo: null,
-        freight: null,
-        freeShippingFrom: null,
-        minOrder: null,
-        discountPct: null,
-        ...cleanSupplier(data),
-        ...meta(true),
-      };
+      const doc = { ...supplierDefaults, ...cleanSupplier(data), ...meta(true) };
       backend.set(p('suppliers', id), doc).catch(fail('cadastrar o fornecedor'));
       return id;
     },

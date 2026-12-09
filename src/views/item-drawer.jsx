@@ -1,5 +1,6 @@
 // Painel de um material: dados do item, cotações e a escolha de onde comprar.
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { DocSource } from './import-doc.jsx';
 import { useBoard, useDerived } from '../ctx.js';
 import { useStore } from '../data/store.js';
 import { Drawer, Icon, TextField, NumberField, Segmented, SupplierField, Field, toast, useNow } from '../ui/kit.jsx';
@@ -132,7 +133,7 @@ function ItemPanel({ item, d, close }) {
           {opts.length > 0 && (
             <ul class="qlist">
               {opts.map((o) => {
-                const s = d.suppliers[o.supplierId];
+                const s = d.costSuppliers[o.supplierId];
                 const isBest = o.valid && validCount > 1 && best && o.price === best.price;
                 const chosen = item.decision === o.supplierId;
                 const diff = o.valid && best && !isBest && validCount > 1 ? o.price - best.price : null;
@@ -185,6 +186,7 @@ function ItemPanel({ item, d, close }) {
                         {Number.isFinite(o.price) && <span class="qcard__total num">{cents(Math.round(qty * toCents(o.price)))}</span>}
                       </div>
                       {o.quote.notes && <p class="qcard__notes">{o.quote.notes}</p>}
+                      {o.quote.docId && <DocSource quote={o.quote} d={d} />}
                       <div class="qcard__foot">
                         <span class="qcard__meta">
                           {o.quote.updatedBy || o.quote.createdBy || 'Alguém'}, {relTime(o.quote.updatedAt || o.quote.createdAt, now)}

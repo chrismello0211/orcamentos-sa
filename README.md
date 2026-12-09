@@ -25,6 +25,7 @@ Esqueceram a senha? No Firebase Console → Firestore → `boards/<id>`, mude o 
 - **Dentro de um orçamento:**
   - **Materiais e cotações:** o menor preço aparece marcado com marca-texto. A lista pode ser colada do Excel (com cabeçalho), Word ou WhatsApp, ou importada de um arquivo .xlsx/.csv, já com quantidade, unidade e valor aprovado. No modo **Mapa**, a tela vira uma planilha com uma coluna por loja. A coluna **Loja escolhida** mostra onde cada material vai ser comprado: quem decide marca no painel do material ou aplica a sugestão de Onde comprar.
   - **Valor aprovado:** total do item ou por unidade. Cada preço aparece como dentro do aprovado, dentro da tolerância (padrão +10%, ajustável) ou "precisa de autorização". O plano lista o que precisa ser autorizado e copia o pedido pronto.
+  - **Ler orçamento da loja:** o botão no topo do orçamento (ou soltar o arquivo na tela, ou colar um print com Ctrl+V) lê o PDF, a foto, o print, o Word/Excel ou o texto que veio por mensagem. A leitura (Gemini pelo Firebase AI Logic) separa a loja (nome, CNPJ, telefone, vendedor), cada item com quantidade, unidade, preço e total, frete, desconto, total, validade e pagamento. Depois o app confere as contas (quantidade × preço = total, soma = subtotal; corrige leitura errada quando o total da linha confirma), liga cada item ao material do orçamento (pela leitura e pela semelhança do nome: "TIJOLO 8F" = "Tijolo cerâmico 8 furos"), reconhece a loja do cadastro pelo CNPJ, telefone, e-mail ou nome e mostra tudo ao lado do original para conferir. Itens sem material correspondente pedem decisão (material novo ou não salvar); unidades diferentes (saco × m³) mostram as duas formas de comparar. Ao salvar, os preços viram cotações daquela loja, o frete do documento passa a valer no Onde comprar deste orçamento, e o documento fica registrado (menu ⋯ → Documentos lidos) com o arquivo original guardado. Apagar um documento lido tira os preços que vieram dele (com desfazer). Sem a leitura automática ligada, a mesma tela serve para digitar os preços à mão.
   - **Onde comprar:** testa as combinações de lojas e mostra a mais barata com tudo incluído, além de quanto custa comprar em 1, 2, 3… lojas. Evita preços acima do limite aprovado quando há opção dentro dele. Um botão aplica a sugestão no **plano de compra**, que pode ser ajustado item por item, exportado para Excel ou impresso.
 - **Lista geral:** todos os materiais, com o último aprovado, o menor preço recente e em quais orçamentos apareceram. Marque itens para criar um orçamento novo ou incluí-los num existente.
 - **Fornecedores:** logotipo (enviado, colado ou o ícone do site), dimensão / setor (com filtro), telefone/WhatsApp, e-mail, endereço com mapa, prazo de entrega, antecedência mínima para pedir, forma de pagamento, se atende grandes quantidades, frete, pedido mínimo, desconto à vista e os últimos preços de cada loja.
@@ -42,7 +43,9 @@ npm test          # testes da lógica (preços, lista colada, combinações de l
 npm run build     # gera dist/
 ```
 
-Para testar sem Firebase, sirva `dist/` e abra com `?local` na URL (ex.: `http://localhost:8765/?local`). Nesse modo os dados ficam no navegador, as abas sincronizam entre si e as regras da senha são imitadas. Os testes de ponta a ponta em `scripts/` (Playwright) usam esse modo: `e2e-budgets.py` (orçamentos, lista geral, fornecedores, exportações e migração), `e2e-security.py` (senha, responsável, versão nova), `e2e-pwa.py` (instalação, sem internet, abrir pelo link), `e2e-start.py` (página inicial, quadros do aparelho, criar com senha), `shots-devices.py` (capturas em celulares e tablets), `e2e.py`, `e2e-approvals.py`, `sync-test.py` e `first-visit.py`.
+A leitura de orçamentos usa o Firebase AI Logic (Gemini Developer API) com App Check (reCAPTCHA Enterprise): a chave pública do site fica em `appCheckSiteKey` (`src/firebase-config.js`). Vazia, a leitura automática fica desligada e a tela abre no modo de digitar. Para testar a leitura de verdade fora do site publicado, registre um token de depuração do App Check no console e rode `APPCHECK_DEBUG=<token> python3 scripts/ai-eval.py` (documentos de exemplo em `/tmp/samples`, fora do repositório porque têm dados pessoais). Em `localStorage`, `orc:ai-model` e `orc:ai-think` trocam o modelo e o nível de raciocínio para comparar.
+
+Para testar sem Firebase, sirva `dist/` e abra com `?local` na URL (ex.: `http://localhost:8765/?local`). Nesse modo os dados ficam no navegador, as abas sincronizam entre si e as regras da senha são imitadas. Os testes de ponta a ponta em `scripts/` (Playwright) usam esse modo: `e2e-budgets.py` (orçamentos, lista geral, fornecedores, exportações e migração), `e2e-security.py` (senha, responsável, versão nova), `e2e-pwa.py` (instalação, sem internet, abrir pelo link), `e2e-start.py` (página inicial, quadros do aparelho, criar com senha), `e2e-import.py` (ler orçamento da loja com respostas fixas no lugar da IA: foto, PDF, texto, soltar arquivo, digitar à mão, documentos lidos), `shots-devices.py` (capturas em celulares e tablets), `e2e.py`, `e2e-approvals.py`, `sync-test.py` e `first-visit.py`.
 
 ### Publicar uma nova versão
 
@@ -54,17 +57,20 @@ O GitHub Pages serve o branch `gh-pages`. Se precisar conferir: Settings → Pag
 
 O link de cada quadro (`#/<id>`) é o que dá acesso aos dados: não coloque links de quadros neste repositório, que é público.
 
-### Regras do Firestore
+### Regras do Firestore e do Storage
 
-As regras ficam em `firestore.rules`. Para alterar, cole o conteúdo em Firebase Console → Firestore → Regras → Publicar (ou use `firebase deploy --only firestore:rules`). Publique as regras **antes** de uma versão do app que use caminhos novos no banco.
+As regras ficam em `firestore.rules` e `storage.rules`. Para alterar, cole o conteúdo em Firebase Console → Firestore → Regras (ou Storage → Regras) → Publicar, ou use `firebase deploy --only firestore:rules,storage`. Publique as regras **antes** de uma versão do app que use caminhos novos no banco.
+
+Os arquivos originais dos orçamentos lidos ficam no Cloud Storage em `boards/{quadro}/docs/{documento}/{arquivo}`: só abre quem sabe o caminho inteiro (o id do quadro e o id do documento, que só aparece dentro do quadro), ninguém lista pastas e o App Check garante que o pedido vem do site.
 
 ### Dados
 
 ```
 boards/{quadro}                         título, tolerância, custo por loja a mais, lockV, appMin
-  budgets/{orçamento}                   nome, responsável, situação, resumo para a lista
+  budgets/{orçamento}                   nome, responsável, situação, resumo para a lista, freights.{loja} (frete deste orçamento)
     items/{id}                          materiais do orçamento
-    quotes/{item}_{loja}                cotações
+    quotes/{item}_{loja}                cotações (docId, docQty, docUnit, docDesc: de qual documento lido veio)
+    docs/{id}                           documentos lidos: loja, número, datas, totais, linhas e arquivos
   materials/{id}                        lista geral (último preço de cada loja em prices.{loja})
   suppliers/{id}                        catálogo de fornecedores
   presence/{aparelho}                   quem está com o quadro aberto
@@ -84,6 +90,9 @@ src/
   views/general.jsx       lista geral de materiais e o painel de cada material
   views/materials.jsx     materiais e cotações de um orçamento, colar lista
   views/where.jsx         onde comprar e plano de compra
+  views/import-doc.jsx    ler orçamento da loja: escolher arquivo, conferir ao lado do original, documentos lidos
+  lib/reader/             leitura: preparo dos arquivos, pedido à IA, contas conferidas e ligação com os materiais
+  lib/appcheck.js         App Check (reCAPTCHA Enterprise), ligado só quando a leitura ou os arquivos são usados
   views/suppliers.jsx     catálogo de fornecedores
   views/lock.jsx          tela da senha e criar/trocar/tirar a senha
   lib/update.js           versão nova: confere, avisa e recarrega quando é seguro

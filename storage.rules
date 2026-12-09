@@ -1,0 +1,22 @@
+rules_version = '2';
+
+// Arquivos originais dos orçamentos lidos (PDFs, fotos, prints), guardados junto do orçamento.
+// - O caminho leva o id do quadro (o segredo do link) e o id do documento, que é aleatório e só
+//   aparece dentro do quadro (protegido pelas regras do Firestore e pela senha do quadro).
+// - Ninguém lista pastas: só abre o arquivo quem já sabe o caminho inteiro.
+// - Só PDF, imagem, texto e Word/Excel, até 15 MB; arquivo guardado não é trocado depois.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function okBoard(boardId) { return boardId.size() >= 20 && boardId.size() <= 40; }
+
+    match /boards/{boardId}/docs/{docId}/{file} {
+      allow get: if request.auth != null && okBoard(boardId);
+      allow create: if request.auth != null && okBoard(boardId)
+        && docId.size() >= 16 && docId.size() <= 40
+        && request.resource.size < 15 * 1024 * 1024
+        && request.resource.contentType.matches('application/pdf|image/.+|text/plain|text/csv|application/vnd[.]openxmlformats-officedocument[.].+');
+      allow delete: if request.auth != null && okBoard(boardId);
+      allow list, update: if false;
+    }
+  }
+}

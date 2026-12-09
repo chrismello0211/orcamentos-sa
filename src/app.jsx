@@ -11,6 +11,7 @@ import { ItemDrawer } from './views/item-drawer.jsx';
 import { SuppliersView, SupplierDrawer } from './views/suppliers.jsx';
 import { BudgetsView, BudgetScreen, NewBudgetDialog } from './views/budgets.jsx';
 import { GeneralView, MaterialDrawer, AddToBudgetDialog } from './views/general.jsx';
+import { ImportDocHost, DocsDialog } from './views/import-doc.jsx';
 import { exportExcel, exportGeneral } from './lib/export-lazy.js';
 import { tabHref, budgetHref } from './routes.js';
 import { LockScreen, PasswordDialog, PasswordInput } from './views/lock.jsx';
@@ -362,6 +363,8 @@ function BoardScreen({ route }) {
       addToBudget: null,
       password: false,
       install: false,
+      importDoc: null, // ler orçamento da loja (PDF, foto)
+      docs: false, // lista de documentos lidos
       update: null, // versão nova do app disponível
       matView,
     });
@@ -383,7 +386,7 @@ function BoardScreen({ route }) {
       onAvailable: (build) => ui.set({ update: build }),
       isIdle: () => {
         const u = ui.get();
-        if (u.itemId || u.supplierId || u.materialId || u.paste || u.share || u.name || u.newBudget || u.addToBudget || u.password || u.install) return false;
+        if (u.itemId || u.supplierId || u.materialId || u.paste || u.share || u.name || u.newBudget || u.addToBudget || u.password || u.install || u.importDoc || u.docs) return false;
         if (session.store.get().pending) return false;
         const a = document.activeElement;
         if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable)) return false;
@@ -402,7 +405,7 @@ function BoardScreen({ route }) {
   useEffect(() => {
     session.actions.openBudget(view === 'budget' ? budgetId : null);
     session.actions.setTab(view === 'budget' ? `o:${budgetId}` : view);
-    ui.set({ itemId: null, supplierId: null, materialId: null });
+    ui.set({ itemId: null, supplierId: null, materialId: null, importDoc: null, docs: false });
     window.scrollTo(0, 0);
   }, [view, budgetId]);
   useEffect(() => {
@@ -484,6 +487,8 @@ function BoardScreen({ route }) {
         <PasteDialog />
         <NewBudgetDialog />
         <AddToBudgetDialog />
+        <ImportDocHost />
+        <DocsDialog />
         <ShareDialog />
         <PasswordDialog />
         <InstallDialog />

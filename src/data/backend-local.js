@@ -14,6 +14,24 @@ function load() {
   }
 }
 
+let filesDbP = null;
+function filesDb() {
+  if (!filesDbP) {
+    filesDbP = new Promise((resolve, reject) => {
+      const req = indexedDB.open('orc-local-files', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('files');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  return filesDbP;
+}
+const idbReq = (req) =>
+  new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+
 export function localBackend() {
   let db = load();
   const listeners = new Set();
@@ -147,6 +165,25 @@ export function localBackend() {
       return { exists: !!db[path], data: db[path] ? JSON.parse(JSON.stringify(db[path])) : null };
     },
     flush: () => Promise.resolve(),
+    // arquivos ficam no IndexedDB deste navegador (só para testar sem internet)
+    async putFile(path, blob, contentType) {
+      const fdb = await filesDb();
+      await idbReq(fdb.transaction('files', 'readwrite').objectStore('files').put({ blob: new Blob([blob], { type: contentType || blob.type }), at: Date.now() }, path));
+    },
+    async fileUrl(path) {
+      const fdb = await filesDb();
+      const rec = await idbReq(fdb.transaction('files').objectStore('files').get(path));
+      if (!rec) {
+        const err = new Error('arquivo não encontrado');
+        err.code = 'storage/object-not-found';
+        throw err;
+      }
+      return URL.createObjectURL(rec.blob);
+    },
+    async delFile(path) {
+      const fdb = await filesDb();
+      await idbReq(fdb.transaction('files', 'readwrite').objectStore('files').delete(path));
+    },
     newId: () => `${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 10)}`.slice(0, 20).padEnd(20, 'x'),
     now: () => NOW,
     delField: () => DEL,
