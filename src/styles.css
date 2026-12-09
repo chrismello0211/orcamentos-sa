@@ -5111,6 +5111,14 @@ textarea.imp-paste__area {
   color: var(--ink-3);
   font-size: 13.5px;
 }
+.imp-reading__slow {
+  max-width: 34ch;
+  margin: -2px 0 10px;
+  color: var(--ink-2);
+  font-size: 14px;
+  text-align: center;
+  text-wrap: pretty;
+}
 
 /* ----- erro ----- */
 .imp-error {

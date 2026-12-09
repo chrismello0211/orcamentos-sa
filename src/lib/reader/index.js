@@ -39,7 +39,7 @@ export async function readDocument(parts, { items = [], suppliers = {} } = {}, {
     const { readWithAI } = await import('./ai.js');
     const r = await readWithAI(parts, prompt, { signal, onStage });
     raw = r.json;
-    meta = { model: r.model, ms: r.ms, usage: r.usage };
+    meta = { model: r.model, ms: r.ms, usage: r.usage, tries: r.tries?.length ? r.tries : undefined };
   }
   // testes: guarda a resposta crua para conferir a qualidade da leitura
   if (typeof window !== 'undefined' && window.__orcKeepRaw) window.__orcLastRaw = { raw, meta };

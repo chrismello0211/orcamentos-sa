@@ -132,6 +132,7 @@ function ImportDoc({ req, close }) {
   const [error, setError] = useState(null);
   const [pickError, setPickError] = useState(null);
   const [stepNo, setStepNo] = useState(0);
+  const [retrying, setRetrying] = useState(false);
   const ctrl = useRef(null);
   const partsRef = useRef([]);
   const dirty = useRef(false);
@@ -169,10 +170,11 @@ function ImportDoc({ req, close }) {
     setError(null);
     setStage('reading');
     setStepNo(0);
+    setRetrying(false);
     const ac = new AbortController();
     ctrl.current = ac;
     try {
-      const res = await readDocument(prepared, { items: d.itemList, suppliers: d.suppliers }, { signal: ac.signal });
+      const res = await readDocument(prepared, { items: d.itemList, suppliers: d.suppliers }, { signal: ac.signal, onStage: (s) => !ac.signal.aborted && setRetrying(s === 'retrying') });
       if (ac.signal.aborted) return;
       dirty.current = true;
       setResult(res);
@@ -181,7 +183,7 @@ function ImportDoc({ req, close }) {
     } catch (err) {
       if (ac.signal.aborted) return;
       if (err?.code === 'off' || err?.code === 'credits') console.warn('[leitura]', err.message, err.cause?.message || '');
-      else console.error('[leitura]', err);
+      else console.error('[leitura]', err, err?.cause?.customErrorData?.status || '', String(err?.cause?.message || '').slice(0, 240));
       setError(err);
       setStage('error');
     }
@@ -258,7 +260,7 @@ function ImportDoc({ req, close }) {
         </button>
       </header>
       {stage === 'pick' && <PickStep onStart={start} onManual={manual} error={pickError} />}
-      {stage === 'reading' && <ReadingStep parts={parts} stepNo={stepNo} onCancel={cancelReading} />}
+      {stage === 'reading' && <ReadingStep parts={parts} stepNo={stepNo} retrying={retrying} onCancel={cancelReading} />}
       {stage === 'error' && (
         <ErrorStep
           error={error}
@@ -424,7 +426,7 @@ function PickStep({ onStart, onManual, error }) {
 
 const STEPS = ['Procurando a loja e o número do orçamento', 'Separando os itens, quantidades e preços', 'Conferindo quantidade × preço = total', 'Ligando os itens aos materiais deste orçamento', 'Somando frete, desconto e total', 'Quase lá'];
 
-function ReadingStep({ parts, stepNo, onCancel }) {
+function ReadingStep({ parts, stepNo, retrying, onCancel }) {
   const first = parts.find((p) => p.kind === 'image' && p.previewUrl) || parts[0];
   return (
     <div class="imp__scroll">
@@ -446,8 +448,10 @@ function ReadingStep({ parts, stepNo, onCancel }) {
           <span class="imp-sweep" aria-hidden="true" />
         </div>
         <p class="imp-reading__title">Lendo o orçamento…</p>
-        <p class="imp-reading__step">{STEPS[Math.min(stepNo, STEPS.length - 1)]}</p>
+        <p class="imp-reading__step">{retrying ? 'O serviço estava ocupado. Tentando de novo…' : STEPS[Math.min(stepNo, STEPS.length - 1)]}</p>
         {parts.length > 1 && <p class="imp-reading__meta">{plural(parts.length, 'arquivo', 'arquivos')} do mesmo orçamento</p>}
+        {/* passos de 2,6 s: depois de uns 35 s, avisa que está lento e qual é a saída */}
+        {stepNo >= 14 && <p class="imp-reading__slow">Está demorando mais que o normal. Dá para esperar mais um pouco, ou cancelar e preencher à mão.</p>}
         <button class="btn btn--ghost" onClick={onCancel}>
           Cancelar
         </button>
