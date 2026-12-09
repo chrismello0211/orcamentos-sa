@@ -37,10 +37,12 @@ function explain(err) {
   const code = err?.code || '';
   const status = err?.customErrorData?.status;
   const msg = String(err?.message || '');
-  if (code === 'api-not-enabled' || /API_NOT_ENABLED|has not been used|is disabled/i.test(msg)) return new ReadError('off', 'A leitura automática ainda não foi ativada no Firebase.', err);
+  // limite de gastos do console: o serviço fica pausado até o fim do mês (vem antes do 'off',
+  // porque a mensagem pode dizer que o serviço está desativado)
+  if (/spend(ing)?[ _-]?(cap|limit)|budget|gastos m[aá]ximos|limite de gastos/i.test(msg)) return new ReadError('credits', 'A leitura automática atingiu o limite de gastos deste mês.', err);
   // Gemini Developer API pré-paga: acabou o crédito (ou nunca foi comprado)
   if (/prepay|prepayment|credits are depleted|billing account|ai\.studio/i.test(msg)) return new ReadError('credits', 'A leitura automática está sem créditos no momento.', err);
-  if (/spend(ing)? (cap|limit)|budget|gastos m[aá]ximos/i.test(msg)) return new ReadError('credits', 'A leitura automática atingiu o limite de gastos deste mês.', err);
+  if (code === 'api-not-enabled' || /API_NOT_ENABLED|has not been used|is disabled/i.test(msg)) return new ReadError('off', 'A leitura automática ainda não foi ativada no Firebase.', err);
   if (status === 401 || status === 403 || /app.?check|unauthenticated|permission/i.test(msg)) return new ReadError('blocked', 'O Firebase recusou a leitura (verificação do site). Recarregue a página e tente de novo.', err);
   if (status === 429 || /quota|rate|exhausted/i.test(msg)) return new ReadError('busy', 'Muitas leituras seguidas. Espere um minuto e tente de novo.', err);
   if (status === 400 && /size|too large|payload/i.test(msg)) return new ReadError('big', 'O arquivo é grande demais para ler. Mande menos páginas ou uma foto menor.', err);

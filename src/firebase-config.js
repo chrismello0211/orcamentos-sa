@@ -18,4 +18,5 @@ export const appCheckSiteKey = '6Lf7y0IuAAAAADPYwjpGoE9W0lDNPTeP8eZH25rf';
 // Quem atende a leitura com IA no Firebase AI Logic:
 // 'developer' = Gemini Developer API (projetos novos pagam antes, com créditos no Google AI Studio);
 // 'agent' = Agent Platform Gemini API (antigo Vertex AI), cobrada junto com o plano Blaze.
-export const aiProvider = 'developer';
+// Em uso: 'agent', com limite de gastos de R$ 20/mês no console (Utilização e faturamento).
+export const aiProvider = 'agent';
