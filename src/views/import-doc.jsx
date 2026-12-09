@@ -558,6 +558,20 @@ function savePrice(l, item, factor) {
   return { price: r4(base * factor), byTotal, conv };
 }
 
+/**
+ * Preço de um material que veio em mais de uma linha do documento (partes dele, como um
+ * par A/B): soma o que a loja cobrou e divide pela quantidade, na unidade do orçamento.
+ */
+function groupPrice(group, item, factor) {
+  const sps = group.map((l) => savePrice(l, item, factor));
+  if (group.length < 2) return sps[0] || null;
+  if (sps.some((s) => !s)) return null;
+  const total = r2(group.reduce((a, l) => a + (lineTotal(l) || 0), 0));
+  if (sps.some((s) => s.byTotal)) return { price: r4((total * factor) / item.qty), byTotal: true, total, joined: true };
+  const qty = group.reduce((a, l, i) => a + (sps[i].exact ? (l.qty || 1) / sps[i].exact : l.qty || 1), 0);
+  return { price: r4((total * factor) / qty), byTotal: false, total, qty, joined: true };
+}
+
 function initialLines(result, d) {
   return result.lines.map((l) => {
     let action;
@@ -639,21 +653,34 @@ function ReviewStep({ result, parts, onDone, onOther }) {
   const isManual = result.meta?.model === 'manual';
 
   const update = (key, patch) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch, edited: true } : l)));
-  const choose = (key, value) =>
+  const apply = (key, value, join = false) =>
     setLines((ls) => {
       const next = ls.map((l) => ({ ...l }));
       const line = next.find((l) => l.key === key);
-      if (value === '__skip') Object.assign(line, { action: line.kind === 'frete' ? 'skip' : 'skip', itemId: null });
+      if (value === '__skip') Object.assign(line, { action: 'skip', itemId: null });
       else if (value === '__new') Object.assign(line, { action: 'new', itemId: null });
       else if (value === '__freight') Object.assign(line, { action: 'freight', itemId: null });
       else {
-        // o material passa para esta linha; a outra linha que estava com ele volta a pedir decisão
-        for (const o of next) if (o !== line && o.action === 'quote' && o.itemId === value) Object.assign(o, { action: 'pending', itemId: null });
+        // sem somar, o material passa para esta linha e a outra volta a pedir decisão
+        if (!join) for (const o of next) if (o !== line && o.action === 'quote' && o.itemId === value) Object.assign(o, { action: 'pending', itemId: null });
         Object.assign(line, { action: 'quote', itemId: value, score: 1, by: 'person', priceMode: null });
       }
       line.edited = true;
       return next;
     });
+  const choose = async (key, value) => {
+    const others = lines.filter((o) => o.key !== key && o.action === 'quote' && o.itemId === value);
+    if (!others.length || !d.items[value]) return apply(key, value);
+    const where = others.map((o) => lines.indexOf(o) + 1);
+    const ans = await confirmAction({
+      title: `Este material já está na linha ${where.join(' e ')}`,
+      message: `“${d.items[value].name}” já recebeu ${where.length > 1 ? 'outras linhas' : 'outra linha'} deste documento. Se forem partes do mesmo material (como as duas peças de um par), some as linhas num preço só. Se não, o material fica só nesta linha.`,
+      confirm: 'Somar as linhas',
+      alt: 'Só nesta linha',
+    });
+    if (ans === true) apply(key, value, true);
+    else if (ans === 'alt') apply(key, value);
+  };
 
   const goods = lines.filter((l) => l.kind !== 'frete' && l.kind !== 'desconto');
   const goodsSum = r2(goods.reduce((a, l) => a + (lineTotal(l) || 0), 0));
@@ -665,6 +692,8 @@ function ReviewStep({ result, parts, onDone, onOther }) {
   const totalOk = docTotal == null ? null : near(computedTotal, docTotal);
   const pending = lines.filter((l) => l.action === 'pending');
   const toSave = lines.filter((l) => l.action === 'quote' || l.action === 'new');
+  // linhas somadas no mesmo material viram um preço só
+  const priceCount = new Set(toSave.map((l) => (l.action === 'quote' ? l.itemId : l.key))).size;
   const noPrice = toSave.filter((l) => !(l.unitPrice > 0));
   const noName = lines.filter((l) => l.action === 'new' && !l.newName.trim());
   const supplierName = sup.id ? d.suppliers[sup.id]?.name : sup.fields.name.trim();
@@ -675,9 +704,12 @@ function ReviewStep({ result, parts, onDone, onOther }) {
   if (noName.length) blockers.push('Dê um nome aos materiais novos.');
   if (!toSave.length && !(useFreight && freight != null)) blockers.push('Nenhum preço para salvar.');
 
+  // material -> linhas ligadas a ele (mais de uma: partes somadas num preço só)
   const usedBy = useMemo(() => {
     const m = new Map();
-    for (const l of lines) if (l.action === 'quote' && l.itemId) m.set(l.itemId, l.key);
+    lines.forEach((l, i) => {
+      if (l.action === 'quote' && l.itemId) m.set(l.itemId, [...(m.get(l.itemId) || []), { key: l.key, n: i + 1, line: l }]);
+    });
     return m;
   }, [lines]);
 
@@ -698,12 +730,18 @@ function ReviewStep({ result, parts, onDone, onOther }) {
     setSaving(true);
     const payload = lines.map((l) => {
       const item = l.action === 'quote' ? d.items[l.itemId] : null;
-      const sp = savePrice(l, item, factor);
+      const group = item ? usedBy.get(l.itemId).map((g) => g.line) : [l];
       const tot = lineTotal(l);
+      const record = { key: l.key, desc: l.desc, code: l.code, qty: l.qty, unit: l.unitRaw || l.unit, unitPrice: l.unitPrice, total: tot };
+      // partes do mesmo material: a primeira linha leva o preço somado; as outras só ficam no registro
+      if (group.length > 1 && group[0] !== l) return { key: l.key, action: 'joined', itemId: l.itemId, record };
+      const sp = group.length > 1 ? groupPrice(group, item, factor) : savePrice(l, item, factor);
       const bits = [];
-      if (sp?.byTotal) bits.push(`${qtyLabel(l.qty || 1, l.unit || 'un')} × ${moneyLong(l.unitPrice)} = ${money(tot)}`);
+      if (group.length > 1) bits.push(`${group.length} linhas somadas: ${group.map((g) => `${qtyLabel(g.qty || 1, g.unit || 'un')} × ${moneyLong(g.unitPrice)}`).join(' + ')} = ${money(sp?.total)}`);
+      else if (sp?.byTotal) bits.push(`${qtyLabel(l.qty || 1, l.unit || 'un')} × ${moneyLong(l.unitPrice)} = ${money(tot)}`);
       if (factor < 1) bits.push(`já com ${pctText(1 - factor)} de desconto do orçamento`);
-      if (l.notes) bits.push(l.notes);
+      for (const g of group) if (g.notes) bits.push(g.notes);
+      const sameUnit = group.every((g) => (g.unitRaw || g.unit || '') === (l.unitRaw || l.unit || ''));
       return {
         key: l.key,
         action: l.action === 'discount' ? 'skip' : l.action,
@@ -711,10 +749,10 @@ function ReviewStep({ result, parts, onDone, onOther }) {
         item: l.action === 'new' ? { name: l.newName.trim(), qty: l.qty || 1, unit: l.unit || 'un' } : null,
         price: sp?.price ?? null,
         notes: bits.join(' · '),
-        docQty: l.qty,
+        docQty: group.length > 1 ? (sameUnit ? r2(group.reduce((a, g) => a + (g.qty || 1), 0)) : null) : l.qty,
         docUnit: l.unitRaw || l.unit || null,
-        docDesc: l.desc,
-        record: { key: l.key, desc: l.desc, code: l.code, qty: l.qty, unit: l.unitRaw || l.unit, unitPrice: l.unitPrice, total: tot },
+        docDesc: group.map((g) => g.desc).join(' + '),
+        record,
       };
     });
     try {
@@ -729,7 +767,7 @@ function ReviewStep({ result, parts, onDone, onOther }) {
           total: docTotal,
           goodsSum,
           model: result.meta?.model || null,
-          lines: payload.map((p) => ({ ...p.record, action: p.action, itemId: p.action === 'new' ? null : p.itemId })),
+          lines: payload.map((p) => ({ ...p.record, action: p.action === 'joined' ? 'quote' : p.action, itemId: p.action === 'new' ? null : p.itemId })),
         },
         freight: { value: freight, apply: useFreight && freight != null },
       });
@@ -913,7 +951,7 @@ function ReviewStep({ result, parts, onDone, onOther }) {
         <div class="imp__sum">
           {toSave.length > 0 ? (
             <>
-              <strong>{plural(toSave.length, 'preço', 'preços')}</strong> {supplierName ? <>de {supplierName}</> : ''}
+              <strong>{plural(priceCount, 'preço', 'preços')}</strong> {supplierName ? <>de {supplierName}</> : ''}
               {lines.some((l) => l.action === 'new') && <> · {plural(lines.filter((l) => l.action === 'new').length, 'material novo', 'materiais novos')}</>}
               {useFreight && freight != null && <> · frete {money(freight)}</>}
             </>
@@ -1096,7 +1134,9 @@ function NewSupplierFields({ f, set }) {
 function LineRow({ n, line: l, d, update, choose, usedBy, factor, supplierId, showErrors, remove }) {
   const item = l.action === 'quote' ? d.items[l.itemId] : null;
   const tot = lineTotal(l);
-  const sp = savePrice(l, item, factor);
+  // outras linhas somadas neste mesmo material (partes dele)
+  const mates = item ? (usedBy.get(item.id) || []).filter((g) => g.key !== l.key) : [];
+  const sp = mates.length ? groupPrice((usedBy.get(item.id) || []).map((g) => g.line), item, factor) : savePrice(l, item, factor);
   const isFreight = l.kind === 'frete';
   const isDiscount = l.kind === 'discount' || l.kind === 'desconto';
   const docTotalOff = l.docTotal != null && tot != null && !near(tot, l.docTotal);
@@ -1113,7 +1153,18 @@ function LineRow({ n, line: l, d, update, choose, usedBy, factor, supplierId, sh
   const sugIds = new Set(l.suggestions.map((s) => s.itemId));
   const others = d.itemList.filter((it) => !sugIds.has(it.id)).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   const value = l.action === 'quote' ? l.itemId : l.action === 'new' ? '__new' : l.action === 'freight' ? '__freight' : l.action === 'skip' ? '__skip' : '';
-  const label = (it) => `${it.name} — ${qtyLabel(it.qty ?? 1, it.unit || 'un')}${usedBy.get(it.id) && usedBy.get(it.id) !== l.key ? ' (em outra linha)' : ''}`;
+  const label = (it) => {
+    const elsewhere = (usedBy.get(it.id) || []).filter((g) => g.key !== l.key);
+    const where = elsewhere.map((g) => g.n).join(' e ');
+    const tag = !elsewhere.length ? '' : l.action === 'quote' && l.itemId === it.id ? ` (somado com a linha ${where})` : ` (na linha ${where})`;
+    return `${it.name} — ${qtyLabel(it.qty ?? 1, it.unit || 'un')}${tag}`;
+  };
+  // a escolha passa pela pergunta de somar/trocar: a lista volta ao valor atual até decidir
+  const pick = (e) => {
+    const v = e.currentTarget.value;
+    e.currentTarget.value = value;
+    choose(l.key, v);
+  };
 
   if (isDiscount) {
     return (
@@ -1184,12 +1235,12 @@ function LineRow({ n, line: l, d, update, choose, usedBy, factor, supplierId, sh
       <div class="iline__map">
         <Icon i={CornerDownRight} size={16} class="iline__arrow" />
         {isFreight ? (
-          <select class="select select--sm iline__select" value={value} onChange={(e) => choose(l.key, e.currentTarget.value)} aria-label={`O que fazer com a linha ${n}`}>
+          <select class="select select--sm iline__select" value={value} onChange={pick} aria-label={`O que fazer com a linha ${n}`}>
             <option value="__freight">Frete — entra no frete da loja</option>
             <option value="__skip">Não usar</option>
           </select>
         ) : (
-          <select class={`select select--sm iline__select ${l.action === 'pending' ? 'is-empty' : ''}`} value={value} onChange={(e) => choose(l.key, e.currentTarget.value)} aria-label={`Material do orçamento para a linha ${n}`}>
+          <select class={`select select--sm iline__select ${l.action === 'pending' ? 'is-empty' : ''}`} value={value} onChange={pick} aria-label={`Material do orçamento para a linha ${n}`}>
             <option value="" disabled hidden>
               Escolha o material do orçamento…
             </option>
@@ -1235,6 +1286,12 @@ function LineRow({ n, line: l, d, update, choose, usedBy, factor, supplierId, sh
             <span class="imp-chip imp-chip--warn">
               <Icon i={TriangleAlert} size={13} />
               bem diferente {otherPrices.length === 1 && prev ? 'do preço anterior' : 'dos outros preços deste material'} ({lo === hi ? priceShow(lo) : `${priceShow(lo)} a ${priceShow(hi)}`}): confira
+            </span>
+          )}
+          {mates.length > 0 && sp && (
+            <span class="imp-chip imp-chip--info">
+              soma com a linha {mates.map((g) => g.n).join(' e ')}: {money(sp.total)}
+              {sp.qty != null ? ` por ${qtyLabel(r2(sp.qty), item.unit || 'un')}` : ''}
             </span>
           )}
           {comp === 'auth' && <span class="imp-chip imp-chip--bad">acima do aprovado: precisa de autorização</span>}

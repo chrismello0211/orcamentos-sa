@@ -185,6 +185,10 @@ export function Dialog({ open, onClose, title, children, actions, size = 'md', d
 /* ---------- Confirmação ---------- */
 const confirmStore = createStore({ req: null });
 
+/**
+ * Pergunta antes de agir. Resolve true (confirmar) ou false (cancelar/fechar); com `alt`,
+ * aparece um terceiro botão, que resolve 'alt'.
+ */
 export function confirmAction(opts) {
   return new Promise((resolve) => confirmStore.set({ req: { ...opts, resolve } }));
 }
@@ -206,6 +210,11 @@ export function ConfirmHost() {
           <button class="btn" onClick={() => close(false)}>
             {req?.cancel || 'Cancelar'}
           </button>
+          {req?.alt && (
+            <button class="btn" onClick={() => close('alt')}>
+              {req.alt}
+            </button>
+          )}
           <button class={`btn ${req?.danger ? 'btn--danger' : 'btn--primary'}`} data-autofocus onClick={() => close(true)}>
             {req?.confirm || 'Confirmar'}
           </button>

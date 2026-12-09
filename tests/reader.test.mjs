@@ -214,6 +214,31 @@ test('cada material do orçamento recebe no máximo uma linha', () => {
   assert.equal(m.filter((x) => x.itemId === 'c').length, 1);
 });
 
+test('partes do mesmo material (par A/B): ficam juntas só quando a IA ligou as duas', () => {
+  const conv = [{ id: 'c', name: 'Conversor de mídia gigabit monomodo', qty: 2, unit: 'un' }];
+  const lines = [
+    { key: 'a', desc: 'Conversores de Midia Giga WDM Monomodo 20 Km - KGSD 1120 A', kind: 'material', ai: { itemId: 'c', conf: 0.9 } },
+    { key: 'b', desc: 'Conversores de Midia Giga WDM Monomodo 20 Km - KGSD 1120 B', kind: 'material', ai: { itemId: 'c', conf: 0.9 } },
+  ];
+  const m = matchLines(lines, conv);
+  assert.deepEqual(
+    m.map((x) => [x.itemId, !!x.joined]),
+    [
+      ['c', true],
+      ['c', true],
+    ],
+  );
+  // IA sem certeza na segunda linha: não junta
+  const m2 = matchLines([lines[0], { ...lines[1], ai: { itemId: 'c', conf: 0.4 } }], conv);
+  assert.deepEqual(
+    m2.map((x) => x.itemId),
+    ['c', null],
+  );
+  // só uma das linhas veio ligada pela IA: não junta
+  const m3 = matchLines([{ ...lines[0], ai: {} }, lines[1]], conv);
+  assert.equal(m3.filter((x) => x.itemId === 'c').length, 1);
+});
+
 test('loja do cadastro: CNPJ, telefone, e-mail próprio e nome', () => {
   const sup = {
     a: { id: 'a', name: 'Boa Obra Materiais', cnpj: '11.222.333/0001-81' },

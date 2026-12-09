@@ -205,8 +205,10 @@ export const MATCH_SURE = 0.72; // acima disso, não pede para conferir
 
 /**
  * Sugere, para cada linha de material, o item do orçamento correspondente.
- * Cada item do orçamento fica com no máximo uma linha (a de maior nota).
- * Devolve [{ key, itemId|null, score, suggestions: [{itemId, score}] }].
+ * Cada item do orçamento fica com no máximo uma linha (a de maior nota), menos quando a IA
+ * ligou duas linhas ao mesmo material (partes dele, como um par A/B): aí as duas ficam,
+ * marcadas com `joined`, e a conferência soma num preço só.
+ * Devolve [{ key, itemId|null, score, suggestions: [{itemId, score}], joined? }].
  */
 export function matchLines(lines, items) {
   const cands = [];
@@ -231,6 +233,17 @@ export function matchLines(lines, items) {
     usedLine.add(c.li);
     Object.assign(res[c.li], { itemId: c.itemId, score: c.score, by: c.by });
   }
+  // partes do mesmo material: só quando a IA ligou as duas linhas a ele, com segurança
+  lines.forEach((l, li) => {
+    const id = l.ai?.itemId;
+    if (usedLine.has(li) || !id || l.kind === 'frete' || l.kind === 'desconto') return;
+    const conf = l.ai.conf ?? 0.75;
+    const holder = res.findIndex((r, ri) => r.itemId === id && lines[ri].ai?.itemId === id);
+    if (holder < 0 || conf < 0.6) return;
+    usedLine.add(li);
+    Object.assign(res[li], { itemId: id, score: 0.58 + 0.42 * conf, by: 'ai', joined: true });
+    res[holder].joined = true;
+  });
   return res;
 }
 

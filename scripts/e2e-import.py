@@ -46,6 +46,17 @@ FIX = {
         ],
         'freight': 50, 'total': 815,
     },
+    # partes do mesmo material em linhas separadas (a IA liga as duas ao mesmo material)
+    'partes': {
+        'docType': 'orcamento',
+        'supplier': {'name': 'Pedreira Exemplo', 'phone': '83 98888-0000'},
+        'items': [
+            {'desc': 'BRITA 1 - CARGA 1', 'qty': 1, 'unit': 'M3', 'unitPrice': 140, 'total': 140, 'kind': 'material', 'matchNote': 'parte do mesmo material'},
+            {'desc': 'BRITA 1 - CARGA 2', 'qty': 1, 'unit': 'M3', 'unitPrice': 150, 'total': 150, 'kind': 'material', 'matchNote': 'parte do mesmo material'},
+            {'desc': 'CIMENTO CP II 50KG', 'qty': 10, 'unit': 'SC', 'unitPrice': 47, 'total': 470, 'kind': 'material'},
+        ],
+        'total': 760,
+    },
 }
 
 MOCK = """
@@ -67,6 +78,11 @@ window.__orcMockReader = async (parts, ctx) => {
     return F.foto;
   }
   if (/madeira/.test(names)) return F.madeira;
+  if (/partes/.test(names)) {
+    const brita = id(/brita/i);
+    F.partes.items.forEach((it, i) => { it.itemId = i < 2 ? brita : id(/cimento/i); it.matchConfidence = 0.9; });
+    return F.partes;
+  }
   return F.texto;
 };
 """ % json.dumps(FIX)
@@ -285,6 +301,50 @@ with sync_playwright() as p:
     print('desfeito:', pg.evaluate("Object.keys(window.__orcSession.store.get().quotes).length"), '| documentos:', pg.locator('.doclist__item').count())
     pg.keyboard.press('Escape')
     pg.wait_for_selector('.dialog-layer', state='detached')
+
+    # 3b) partes do mesmo material em duas linhas: um preço só (soma ÷ quantidade)
+    pg.evaluate("""() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['brita em duas cargas'], 'partes.txt', { type: 'text/plain' }));
+      const fire = (type) => document.body.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
+      fire('dragenter'); fire('dragover'); fire('drop');
+    }""")
+    pg.wait_for_selector('.imp-review')
+    time.sleep(0.3)
+    for l in lines_state(pg):
+        print('  linha partes:', json.dumps(l, ensure_ascii=False))
+    print('aviso de soma:', pg.inner_text('.iline >> nth=0 >> .iline__hint'))
+    pg.screenshot(path=f'{SHOTS}/13-partes.png')
+    # tirar a segunda parte e ligar de novo: pergunta se soma
+    pg.select_option('.iline >> nth=1 >> .iline__select', value='__skip')
+    print('só a primeira:', pg.inner_text('.iline >> nth=0 >> .iline__save'))
+    pg.select_option('.iline >> nth=1 >> .iline__select', label='Brita 1 — 2 m³ (na linha 1)')
+    pg.wait_for_selector('.dialog__title')
+    print('pergunta:', pg.inner_text('.dialog__title'), '|', pg.inner_text('.dialog__actions').replace('\n', ' | '))
+    pg.click('.dialog__actions .btn--primary')
+    pg.wait_for_selector('.dialog-layer', state='detached')
+    print('somadas de novo:', pg.inner_text('.iline >> nth=1 >> .iline__save'))
+    # "Só nesta linha": o material sai da outra linha, que volta a pedir decisão
+    pg.select_option('.iline >> nth=1 >> .iline__select', label='Cimento CP II 50 kg — 10 sacos (na linha 3)')
+    pg.wait_for_selector('.dialog__title')
+    pg.click('.dialog__actions .btn:has-text("Só nesta linha")')
+    pg.wait_for_selector('.dialog-layer', state='detached')
+    print('linha 3 depois de trocar:', pg.get_attribute('.iline >> nth=2', 'class'))
+    # cancelar não muda nada
+    pg.select_option('.iline >> nth=2 >> .iline__select', label='Cimento CP II 50 kg — 10 sacos (na linha 2)')
+    pg.wait_for_selector('.dialog__title')
+    pg.click('.dialog__actions .btn:has-text("Cancelar")')
+    pg.wait_for_selector('.dialog-layer', state='detached')
+    print('cancelar manteve:', pg.get_attribute('.iline >> nth=2', 'class'), '| lista mostra:', pg.eval_on_selector('.iline >> nth=2 >> .iline__select', 'e => e.selectedOptions[0]?.textContent'))
+    # volta ao certo: brita somada (linhas 1 e 2) e cimento na 3
+    pg.select_option('.iline >> nth=1 >> .iline__select', label='Brita 1 — 2 m³ (na linha 1)')
+    pg.click('.dialog__actions .btn--primary')
+    pg.wait_for_selector('.dialog-layer', state='detached')
+    pg.select_option('.iline >> nth=2 >> .iline__select', label='Cimento CP II 50 kg — 10 sacos')
+    pg.click('.imp__actions .btn--primary')
+    pg.wait_for_selector('.imp', state='detached')
+    time.sleep(0.5)
+    print('partes salvo:', pg.evaluate("""() => { const s = window.__orcSession.store.get(); const sup = Object.values(s.suppliers).find(x => /Pedreira/.test(x.name)); const doc = Object.values(s.docs).find(r => r.supplierId === sup.id); return { quotes: Object.values(s.quotes).filter(q => q.supplierId === sup.id).map(q => [s.items[q.itemId].name, q.price, q.docQty, q.notes]), registro: doc.lines.map(l => [l.desc, l.action, !!l.itemId]) }; }"""))
 
     # 4) leitura desligada: preencher à mão
     pg.evaluate("window.__mockFail = 'off'")
