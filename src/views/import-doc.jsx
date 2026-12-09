@@ -180,7 +180,7 @@ function ImportDoc({ req, close }) {
       setStage('review');
     } catch (err) {
       if (ac.signal.aborted) return;
-      if (err?.code === 'off') console.warn('[leitura]', err.message);
+      if (err?.code === 'off' || err?.code === 'credits') console.warn('[leitura]', err.message, err.cause?.message || '');
       else console.error('[leitura]', err);
       setError(err);
       setStage('error');
@@ -459,14 +459,17 @@ function ReadingStep({ parts, stepNo, onCancel }) {
 /* ---------------- erro ---------------- */
 
 function ErrorStep({ error, onRetry, onManual, onOther }) {
-  const off = error?.code === 'off';
+  // sem a leitura (desligada, sem crédito ou no limite do mês): o caminho é preencher à mão
+  const off = error?.code === 'off' || error?.code === 'credits';
   return (
     <div class="imp__scroll">
       <div class="imp-error" role="alert">
         <span class="imp-error__icon">
           <Icon i={off ? Info : CircleAlert} size={28} />
         </span>
-        <h3 class="imp-error__title">{off ? 'A leitura automática ainda não está ligada' : 'Não deu para ler este documento'}</h3>
+        <h3 class="imp-error__title">
+          {error?.code === 'credits' ? error.message : off ? 'A leitura automática ainda não está ligada' : 'Não deu para ler este documento'}
+        </h3>
         <p class="imp-error__text">
           {off ? 'Enquanto isso, dá para preencher os preços à mão olhando o documento ao lado.' : error?.message || 'Tente de novo em instantes.'}
         </p>
