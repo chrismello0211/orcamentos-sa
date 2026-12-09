@@ -19,7 +19,7 @@ with sync_playwright() as p:
     pg.fill('.landing__form input >> nth=0', 'Orçamentos SA')
     pg.fill('.landing__form input >> nth=1', 'Priscila'); pg.click('.landing__form .btn'); pg.wait_for_selector('.empty__title')
     pg.wait_for_selector('.dialog__title'); pg.keyboard.press('Escape'); pg.wait_for_selector('.dialog', state='detached')  # aviso "Seu quadro está pronto"
-    pg.click('.empty .btn--primary'); pg.fill('.dialog input.input >> nth=0', 'Orçamento Alinny, reforma'); pg.click('.dialog__actions .btn--primary')
+    pg.click('.empty .btn--primary'); pg.fill('.dialog input.input >> nth=0', 'Orçamento Alinny, reforma'); pg.click('.dialog .segmented__opt >> text=SA'); pg.click('.dialog__actions .btn--primary')
     pg.wait_for_selector('.paste__area'); budget_url = pg.url
     pg.fill('.paste__area', LIST); pg.wait_for_selector('.paste__row')
     print('paste rows:', pg.eval_on_selector_all('.paste__row', "els => els.map(e => [...e.querySelectorAll('input')].map(i => i.type === 'checkbox' ? i.checked : i.value))"))

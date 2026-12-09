@@ -9,6 +9,8 @@ import { bestOption, qtyOf, toCents, STATUS_LABEL, overApproved } from '../lib/a
 import { parseList, fromFree } from '../lib/paste.js';
 import { Search, Plus, ClipboardPaste, List, Grid3x3, Check, PackageCheck, StickyNote, X, Store, ArrowUpDown, FileUp, ListPlus, Lightbulb, FileScan } from 'lucide';
 import { openImport } from './import-doc.jsx';
+import { nameWithCity, cityTag } from '../lib/places.js';
+import { SupName } from '../ui/supname.jsx';
 import { fileToText } from '../lib/import.js';
 
 const FILTERS = [
@@ -72,6 +74,11 @@ export function MaterialsView() {
             <span class="summary__appr">
               Aprovado: <span class="num">{cents(d.approvedSum)}</span>
               {d.approvedCount < d.counts.all ? ` (${d.approvedCount} de ${d.counts.all} itens)` : ''}
+            </span>
+          )}
+          {d.purchase && (
+            <span class={`summary__appr ${d.purchase.over ? 'is-over' : ''}`}>
+              {d.purchase.over ? `REC: a compra passa de ${money(d.rules.recLimit)} e precisa de aprovação` : `REC: aprovação só se a compra passar de ${money(d.rules.recLimit)}`}
             </span>
           )}
           {d.withQuote < d.counts.all && <span class="summary__note">{plural(d.counts.all - d.withQuote, 'material', 'materiais')} ainda sem preço</span>}
@@ -264,12 +271,13 @@ function ItemRow({ it, d, flash, openItem }) {
               key={o.supplierId}
               class={`qchip ${isBest ? 'is-best' : ''} ${isChosen ? 'is-chosen' : ''} ${o.valid ? '' : 'is-off'} ${comp === 'auth' ? 'is-auth' : comp === 'tol' ? 'is-tol' : ''}`}
               onClick={() => openItem(it.id)}
-              title={`${s?.name}: ${money(o.price)} por ${unitShort(it.unit)}${o.quote.availability === 'out' ? ' (em falta)' : o.quote.availability === 'order' ? ' (sob encomenda)' : ''}${
+              title={`${nameWithCity(s)}: ${money(o.price)} por ${unitShort(it.unit)}${o.quote.availability === 'out' ? ' (em falta)' : o.quote.availability === 'order' ? ' (sob encomenda)' : ''}${
                 comp === 'auth' ? `. Passa do aprovado + ${d.tolerance}%: precisa de autorização` : comp === 'tol' ? `. Acima do aprovado, dentro dos ${d.tolerance}%` : ''
               }`}
             >
               {isChosen && <Icon i={Check} size={14} stroke={2.4} />}
               <span class="qchip__name">{s?.name}</span>
+              {cityTag(s) && <span class="qchip__city">{cityTag(s)}</span>}
               <span class="qchip__price num">
                 <span class={isBest ? 'marker' : ''}>{Number.isFinite(o.price) ? money(o.price) : 'sem preço'}</span>
               </span>
@@ -300,14 +308,14 @@ function ItemRow({ it, d, flash, openItem }) {
             <Icon i={PackageCheck} size={16} />
             <span>
               Comprado
-              {chosen && <span class="decision__price">{d.suppliers[chosen.supplierId]?.name}</span>}
+              {chosen && <span class="decision__price">{nameWithCity(d.suppliers[chosen.supplierId])}</span>}
             </span>
           </span>
         ) : chosen ? (
           <span class="decision">
             <Icon i={Check} size={16} stroke={2.4} />
             <span>
-              {d.suppliers[chosen.supplierId]?.name}
+              <SupName s={d.suppliers[chosen.supplierId]} sa={d.site === 'SA'} />
               <span class="decision__price num">{cents(Math.round(qty * toCents(chosen.price || 0)))}</span>
               {chosen.compliance === 'auth' && <span class="tag tag--bad decision__auth">Pedir autorização</span>}
             </span>
@@ -473,6 +481,7 @@ function MapView({ rows, d, flash, openItem }) {
                 <th key={s.id} scope="col" class="map__sup">
                   <button class="map__supbtn" onClick={() => ui.set({ supplierId: s.id })} title="Ver condições da loja">
                     <span class="map__supname">{s.name}</span>
+                    {cityTag(s) && <span class="map__supcity">{cityTag(s)}</span>}
                     <span class="map__supn">{plural(s.n, 'cotação', 'cotações')}</span>
                   </button>
                 </th>

@@ -2,9 +2,9 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useBoard, useDerived, useWorkspace, budgetActivity } from '../ctx.js';
 import { useStore } from '../data/store.js';
-import { Icon, Dialog, Menu, toast, confirmAction, autoGrow, Avatar } from '../ui/kit.jsx';
-import { cents, plural, relTime, dateStr, normalize } from '../lib/format.js';
-import { budgetSummary } from '../lib/analysis.js';
+import { Icon, Dialog, Menu, toast, confirmAction, autoGrow, Avatar, Segmented } from '../ui/kit.jsx';
+import { cents, plural, relTime, dateStr, normalize, money } from '../lib/format.js';
+import { budgetSummary, siteOf, rulesOf } from '../lib/analysis.js';
 import { exportExcel } from '../lib/export-lazy.js';
 import { tabHref, budgetHref } from '../routes.js';
 import { MaterialsView } from './materials.jsx';
@@ -26,6 +26,13 @@ const FILTERS = [
 
 /** De quem é o orçamento (quem compra). Orçamentos antigos: quem criou. */
 export const ownerOf = (b) => (b?.owner || b?.createdBy || '').trim();
+
+/** Regra de aprovação de cada lugar, em uma frase. */
+export function siteRule(site, rules) {
+  return site === 'REC'
+    ? `Sem valor aprovado por material: se a compra toda passar de ${money(rules.recLimit)}, precisa de aprovação.`
+    : `Cada material tem um valor aprovado e pode passar até ${String(rules.tolerance).replace('.', ',')}% sem pedir autorização.`;
+}
 
 /** Nomes conhecidos no quadro (para sugerir no campo Responsável). */
 export function knownPeople(w, me) {
@@ -97,7 +104,7 @@ export function BudgetsView() {
     if (filter === 'open' && !counts.open && counts.all) setFilter('all');
   }, [counts.open, counts.all]);
   const q = normalize(query);
-  const list = w.budgetList.filter((b) => mine(b) && (filter === 'all' || (b.status || 'open') === filter) && (!q || normalize(`${b.name} ${ownerOf(b)} ${b.createdBy || ''}`).includes(q)));
+  const list = w.budgetList.filter((b) => mine(b) && (filter === 'all' || (b.status || 'open') === filter) && (!q || normalize(`${b.name} ${ownerOf(b)} ${b.createdBy || ''} ${siteOf(b)}`).includes(q)));
   const newBudget = () => ui.set({ newBudget: { mode: 'new', owner: personOn || me?.name || '' } });
 
   if (!w.loaded.budgets) {
@@ -189,7 +196,7 @@ export function BudgetsView() {
       </div>
       <div class="blist">
         {list.map((b) => (
-          <BudgetCard key={b.id} b={b} href={budgetHref(boardId, b.id)} />
+          <BudgetCard key={b.id} b={b} href={budgetHref(boardId, b.id)} board={w.board} />
         ))}
         {!list.length && (
           <p class="tbl__empty">
@@ -201,14 +208,23 @@ export function BudgetsView() {
   );
 }
 
-function BudgetCard({ b, href }) {
+function BudgetCard({ b, href, board }) {
   const s = b.summary;
   const status = b.status || 'open';
   const progress = s?.items ? s.ready / s.items : 0;
+  const rules = rulesOf(b, board);
+  // REC: a compra toda (escolhidas + menor preço do resto) contra o limite; resumos antigos não têm "projected"
+  const recTotal = rules.site === 'REC' && s ? s.projected || Math.max(s.plan || 0, s.best || 0) : 0;
+  const recOver = rules.site === 'REC' && recTotal > rules.limitCents;
   return (
     <a class={`bcard bs-${status}`} href={href}>
       <div class="bcard__top">
-        <h3 class="bcard__name">{b.name}</h3>
+        <h3 class="bcard__name">
+          <span class={`site site--${rules.site.toLowerCase()}`} title={rules.site === 'REC' ? 'Orçamento do REC' : 'Orçamento do SA'}>
+            {rules.site}
+          </span>
+          {b.name}
+        </h3>
         <span class={`bstatus bstatus--${status}`}>{STATUS[status]}</span>
       </div>
       {s ? (
@@ -236,10 +252,16 @@ function BudgetCard({ b, href }) {
                   Aprovado <strong class="num">{cents(s.approved)}</strong>
                 </span>
               )}
-              {s.auth > 0 && (
+              {s.auth > 0 && rules.site !== 'REC' && (
                 <span class="bcard__auth">
                   <Icon i={ShieldAlert} size={14} />
                   {s.auth} para autorizar
+                </span>
+              )}
+              {recOver && (
+                <span class="bcard__auth">
+                  <Icon i={ShieldAlert} size={14} />
+                  passa de {money(rules.recLimit)}: precisa de aprovação
                 </span>
               )}
             </div>
@@ -331,6 +353,16 @@ function BudgetHeader({ budget, sub }) {
       toast('Não deu para gerar o Excel. Tente de novo.', { tone: 'bad' });
     }
   };
+  // trocar o lugar muda a regra de aprovação: confirma antes
+  const changeSite = async (site) => {
+    if (site === d.site) return;
+    const ok = await confirmAction({
+      title: `Este orçamento é do ${site}?`,
+      message: siteRule(site, d.rules),
+      confirm: `Mudar para ${site}`,
+    });
+    if (ok) a.updateBudget(budget.id, { site });
+  };
   const remove = async () => {
     const ok = await confirmAction({
       title: `Excluir “${budget.name}”?`,
@@ -363,6 +395,22 @@ function BudgetHeader({ budget, sub }) {
               Ler orçamento<span class="bhead__read-more"> da loja</span>
             </span>
           </button>
+          <label class={`site-select site--${d.site.toLowerCase()}`} title={siteRule(d.site, d.rules)}>
+            <select
+              class="select select--sm"
+              value={d.site}
+              onChange={(e) => {
+                // a lista volta ao valor atual até a confirmação
+                const v = e.currentTarget.value;
+                e.currentTarget.value = d.site;
+                changeSite(v);
+              }}
+              aria-label="Para onde é o orçamento"
+            >
+              <option value="SA">SA</option>
+              <option value="REC">REC</option>
+            </select>
+          </label>
           <label class={`status-select bs-${status}`}>
             <span class={`dot bs-${status}`} />
             <select class="select select--sm" value={status} onChange={(e) => a.updateBudget(budget.id, { status: e.currentTarget.value })} aria-label="Situação do orçamento">
@@ -405,6 +453,11 @@ function BudgetHeader({ budget, sub }) {
         <a class={`subtab ${sub === 'where' ? 'is-on' : ''}`} href={budgetHref(boardId, budget.id, 'where')} aria-current={sub === 'where' ? 'page' : undefined}>
           Onde comprar
           {d.counts.auth > 0 && <span class="tab__n tab__n--bad">{d.counts.auth}</span>}
+          {d.purchase?.over && (
+            <span class="tab__n tab__n--bad" title={`A compra passa de ${money(d.rules.recLimit)}: precisa de aprovação`}>
+              !
+            </span>
+          )}
         </a>
       </nav>
     </div>
@@ -532,7 +585,7 @@ function useBudgetSummary(budgetId) {
   };
   useEffect(() => {
     if (state !== 'ready' || !d.budget || d.budget.id !== budgetId) return undefined;
-    const summary = budgetSummary({ items: d.itemList, quotes: d.quoteList, suppliers: d.costSuppliers, tolerancePct: d.tolerance, target: d.target, index: d.index });
+    const summary = budgetSummary({ items: d.itemList, quotes: d.quoteList, suppliers: d.costSuppliers, tolerancePct: d.apTol, target: d.target, index: d.index });
     if (!summary.activityAt) summary.activityAt = d.budget.createdAt || 0;
     const prev = d.budget.summary || {};
     if (Object.keys(summary).every((k) => prev[k] === summary[k])) {
@@ -573,24 +626,33 @@ function NewBudgetForm({ req }) {
   const from = req.fromId ? w.budgets[req.fromId] : null;
   const [name, setName] = useState(() => (req.mode === 'duplicate' && from ? `Cópia de ${from.name}` : ''));
   const [owner, setOwner] = useState(() => req.owner || (req.mode === 'duplicate' && from ? ownerOf(from) : '') || me?.name || '');
+  // SA ou REC: pergunta sempre (a cópia já vem com o lugar do original)
+  const [site, setSite] = useState(() => (req.mode === 'duplicate' && from ? siteOf(from) : ''));
   const [thenPaste, setThenPaste] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [showErr, setShowErr] = useState(false);
+  const rules = rulesOf({ site: site || 'SA' }, w.board);
   const close = () => ui.set({ newBudget: null });
   const submit = async (e) => {
     e.preventDefault();
     if (!name.trim() || busy) return;
+    if (!site) {
+      setShowErr(true);
+      return;
+    }
     setBusy(true);
     let id;
     try {
-      if (req.mode === 'duplicate') id = await session.actions.duplicateBudget(req.fromId, name.trim(), owner.trim());
+      if (req.mode === 'duplicate') id = await session.actions.duplicateBudget(req.fromId, name.trim(), owner.trim(), site);
       else if (req.mode === 'materials') {
         const mats = req.materialIds.map((mid) => w.materials[mid]).filter(Boolean);
         id = session.actions.createBudget({
           name: name.trim(),
           owner: owner.trim(),
+          site,
           items: mats.map((m) => ({ name: m.name, unit: m.unit || 'un', category: m.category || '', qty: m.lastQty || 1 })),
         });
-      } else id = session.actions.createBudget({ name: name.trim(), owner: owner.trim() });
+      } else id = session.actions.createBudget({ name: name.trim(), owner: owner.trim(), site });
     } catch (err) {
       console.error(err);
       toast('Não deu para criar o orçamento. Tente de novo.', { tone: 'bad' });
@@ -627,6 +689,26 @@ function NewBudgetForm({ req }) {
           <span class="field__label">Nome do orçamento</span>
           <input class="input" data-autofocus value={name} maxLength={160} placeholder="Ex.: Orçamento Priscila, reforma da cozinha" onInput={(e) => setName(e.currentTarget.value)} />
         </label>
+        <div class={`field site-field ${showErr && !site ? 'has-error' : ''}`}>
+          <span class="field__label" id="nb-site">
+            É para o SA ou para o REC?
+          </span>
+          <Segmented
+            label="Para onde é o orçamento"
+            value={site}
+            onChange={(v) => {
+              setSite(v);
+              setShowErr(false);
+            }}
+            options={[
+              { value: 'SA', label: 'SA' },
+              { value: 'REC', label: 'REC' },
+            ]}
+          />
+          <span class="field__hint" role={showErr && !site ? 'alert' : undefined}>
+            {site ? siteRule(site, rules) : showErr ? 'Escolha SA ou REC: muda a regra de aprovação.' : 'SA: valor aprovado por material. REC: aprovação quando a compra toda passa do limite.'}
+          </span>
+        </div>
         <label class="field">
           <span class="field__label">Responsável (quem compra)</span>
           <input class="input" value={owner} list="owners-new" maxLength={60} placeholder="Ex.: Priscila" onInput={(e) => setOwner(e.currentTarget.value)} />

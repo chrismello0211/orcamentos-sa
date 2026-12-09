@@ -1,7 +1,8 @@
 // Gera as planilhas .xlsx: a de um orçamento (mapa de cotação, plano, cotações, lojas)
 // e a geral (orçamentos, lista geral de materiais com preços, catálogo de fornecedores).
 import ExcelJS from 'exceljs';
-import { buildIndex, bestOption, planFromDecisions, qtyOf, storeCost, approvalOf, complianceOf } from './analysis.js';
+import { buildIndex, bestOption, planFromDecisions, qtyOf, storeCost, approvalOf, complianceOf, rulesOf, siteOf } from './analysis.js';
+import { nameWithCity, supplierCity } from './places.js';
 import { qtyLabel, unitShort } from './units.js';
 import { safeUrl } from './format.js';
 
@@ -57,9 +58,12 @@ export async function exportExcel(d, title) {
   const items = d.itemList;
   const suppliers = d.costSuppliers || d.suppliers;
   const tol = Number.isFinite(d.tolerance) ? d.tolerance : 10;
-  const index = d.index || buildIndex(items, suppliers, d.quoteList, tol);
-  const hasApproval = items.some((it) => approvalOf(it, tol));
-  const name = (id) => suppliers[id]?.name || 'Loja';
+  // REC: sem valor aprovado por material (apTol = false); vale o limite da compra toda
+  const rules = d.rules || rulesOf(d.budget, d.board);
+  const apTol = rules.apTol;
+  const index = d.index || buildIndex(items, suppliers, d.quoteList, apTol);
+  const hasApproval = items.some((it) => approvalOf(it, apTol));
+  const name = (id) => nameWithCity(suppliers[id]) || 'Loja';
 
   // Lojas que aparecem em alguma cotação, mais cotadas primeiro
   const count = new Map();
@@ -72,7 +76,7 @@ export async function exportExcel(d, title) {
   const fixed = ['Material', 'Especificação', 'Qtd', 'Unidade', ...(hasApproval ? ['Aprovado (total)', `Limite (+${tol}%)`] : [])];
   const tail = ['Menor preço', 'Loja escolhida', 'Preço escolhido', 'Total escolhido', 'Situação', ...(hasApproval ? ['Valor aprovado'] : [])];
   const F = fixed.length;
-  headerRow(ws, [...fixed, ...sups.map((s) => s.name), ...tail], 4);
+  headerRow(ws, [...fixed, ...sups.map((s) => nameWithCity(s)), ...tail], 4);
   ws.getColumn(1).width = 34;
   ws.getColumn(2).width = 26;
   ws.getColumn(3).width = 8;
@@ -97,7 +101,7 @@ export async function exportExcel(d, title) {
     row.getCell(2).value = it.spec || '';
     row.getCell(3).value = qtyOf(it);
     row.getCell(4).value = unitShort(it.unit);
-    const ap = approvalOf(it, tol);
+    const ap = approvalOf(it, apTol);
     if (hasApproval && ap) {
       row.getCell(5).value = ap.total / 100;
       row.getCell(5).numFmt = BRL;
@@ -174,9 +178,15 @@ export async function exportExcel(d, title) {
   }
 
   /* ---------- 2. Plano de compra ---------- */
-  const plan = planFromDecisions({ items, suppliers, index, tolerancePct: tol });
+  const plan = planFromDecisions({ items, suppliers, index, tolerancePct: apTol });
   const wp = wb.addWorksheet('Plano de compra');
-  titleRows(wp, title, `Plano de compra (lojas escolhidas). Gerado em ${stamp()}.`);
+  titleRows(
+    wp,
+    title,
+    `Plano de compra (lojas escolhidas), orçamento do ${rules.site}. Gerado em ${stamp()}.${
+      rules.site === 'REC' ? ` No REC, compra acima de R$ ${String(rules.recLimit).replace('.', ',')} precisa de aprovação.` : ''
+    }`,
+  );
   [36, 18, 14, 16, 12, 16, 24].forEach((w, i) => (wp.getColumn(i + 1).width = w));
   let pr = 4;
   const money = (cell, v) => {
@@ -239,6 +249,15 @@ export async function exportExcel(d, title) {
   tot.getCell(3).alignment = { horizontal: 'right' };
   money(tot.getCell(4), plan.total);
   tot.getCell(4).font = { bold: true, size: 12 };
+  if (rules.site === 'REC') {
+    const over = plan.projected > rules.limitCents;
+    const x = wp.getRow(pr + 1);
+    x.getCell(1).value = over
+      ? `Passa de R$ ${String(rules.recLimit).replace('.', ',')}: a compra precisa de aprovação${plan.pendingBest ? ' (contando o menor preço do que ainda está sem loja)' : ''}.`
+      : `Dentro do limite do REC (R$ ${String(rules.recLimit).replace('.', ',')}).`;
+    x.getCell(1).font = over ? { bold: true, color: { argb: 'FFC4313B' } } : { color: { argb: MUTED } };
+    pr++;
+  }
   pr += 2;
   if (plan.needAuth.length) {
     wp.getRow(pr).getCell(1).value = `Precisam de autorização (acima do aprovado + ${tol}%)`;
@@ -328,10 +347,10 @@ function catalogSheet(wb, sups) {
   const wl = wb.addWorksheet('Catálogo de fornecedores', { views: [{ state: 'frozen', ySplit: 1, xSplit: 2 }] });
   headerRow(
     wl,
-    ['Logo', 'Fornecedor', 'Dimensão / setor', 'Telefone/WhatsApp', 'E-mail', 'Endereço', 'Site', 'Prazo de entrega', 'Antecedência para pedir', 'Pagamento', 'Grandes quantidades', 'Frete', 'Frete grátis a partir de', 'Pedido mínimo', 'Desconto à vista (%)', 'Observações'],
+    ['Logo', 'Fornecedor', 'Cidade', 'Dimensão', 'Setor', 'Entrega no SA', 'Telefone/WhatsApp', 'E-mail', 'Endereço', 'Site', 'Prazo de entrega', 'Antecedência para pedir', 'Pagamento', 'Grandes quantidades', 'Frete', 'Frete grátis a partir de', 'Pedido mínimo', 'Desconto à vista (%)', 'Observações'],
     1,
   );
-  [9, 26, 18, 18, 26, 34, 24, 16, 18, 22, 14, 12, 14, 14, 12, 30].forEach((w, i) => (wl.getColumn(i + 1).width = w));
+  [9, 26, 16, 16, 24, 10, 18, 26, 34, 24, 16, 18, 22, 14, 12, 14, 14, 12, 30].forEach((w, i) => (wl.getColumn(i + 1).width = w));
   sups.forEach((s, i) => {
     const rowN = i + 2;
     const x = wl.getRow(rowN);
@@ -339,24 +358,27 @@ function catalogSheet(wb, sups) {
     x.alignment = { vertical: 'middle', wrapText: true };
     x.getCell(2).value = s.name;
     x.getCell(2).font = { bold: true };
-    x.getCell(3).value = s.sector || '';
-    x.getCell(4).value = s.phone || '';
-    x.getCell(5).value = s.email ? { text: s.email, hyperlink: `mailto:${s.email}` } : '';
-    x.getCell(6).value = s.address || '';
+    x.getCell(3).value = supplierCity(s);
+    x.getCell(4).value = s.dimension || '';
+    x.getCell(5).value = s.sector || '';
+    x.getCell(6).value = s.deliversSA ? 'Sim' : '';
+    x.getCell(7).value = s.phone || '';
+    x.getCell(8).value = s.email ? { text: s.email, hyperlink: `mailto:${s.email}` } : '';
+    x.getCell(9).value = s.address || '';
     const link = safeUrl(s.url);
-    if (link) x.getCell(7).value = { text: link, hyperlink: link };
-    x.getCell(8).value = s.leadTime || '';
-    x.getCell(9).value = s.orderAdvance || '';
-    x.getCell(10).value = s.payment || '';
-    x.getCell(11).value = BULK[s.bulk] || '';
-    [['freight', 12], ['freeShippingFrom', 13], ['minOrder', 14]].forEach(([k, c]) => {
+    if (link) x.getCell(10).value = { text: link, hyperlink: link };
+    x.getCell(11).value = s.leadTime || '';
+    x.getCell(12).value = s.orderAdvance || '';
+    x.getCell(13).value = s.payment || '';
+    x.getCell(14).value = BULK[s.bulk] || '';
+    [['freight', 15], ['freeShippingFrom', 16], ['minOrder', 17]].forEach(([k, c]) => {
       if (Number.isFinite(s[k])) {
         x.getCell(c).value = s[k];
         x.getCell(c).numFmt = BRL;
       }
     });
-    if (Number.isFinite(s.discountPct)) x.getCell(15).value = s.discountPct;
-    x.getCell(16).value = s.notes || '';
+    if (Number.isFinite(s.discountPct)) x.getCell(18).value = s.discountPct;
+    x.getCell(19).value = s.notes || '';
     const m = /^data:image\/(png|jpe?g|gif);base64,(.+)$/.exec(s.logo || '');
     if (m) {
       try {
@@ -367,7 +389,7 @@ function catalogSheet(wb, sups) {
       }
     }
   });
-  if (sups.length) wl.autoFilter = { from: { row: 1, column: 2 }, to: { row: sups.length + 1, column: 16 } };
+  if (sups.length) wl.autoFilter = { from: { row: 1, column: 2 }, to: { row: sups.length + 1, column: 19 } };
 }
 
 async function download(wb, title) {
@@ -404,38 +426,43 @@ export async function exportGeneral(w, title) {
   /* ---------- 1. Orçamentos ---------- */
   const wo = wb.addWorksheet('Orçamentos', { views: [{ state: 'frozen', ySplit: 4 }] });
   titleRows(wo, title, `Todos os orçamentos. Gerado em ${stamp()}.`);
-  headerRow(wo, ['Orçamento', 'Responsável', 'Situação', 'Criado por', 'Criado em', 'Materiais', 'Com 2+ cotações', 'Com loja escolhida', 'Comprados', 'Plano (lojas escolhidas)', 'Menores preços', 'Aprovado', 'Para autorizar'], 4);
-  [40, 16, 15, 16, 13, 11, 14, 16, 12, 18, 16, 16, 13].forEach((x, i) => (wo.getColumn(i + 1).width = x));
+  headerRow(wo, ['Orçamento', 'Para', 'Responsável', 'Situação', 'Criado por', 'Criado em', 'Materiais', 'Com 2+ cotações', 'Com loja escolhida', 'Comprados', 'Plano (lojas escolhidas)', 'Menores preços', 'Aprovado', 'Para autorizar'], 4);
+  [40, 8, 16, 15, 16, 13, 11, 14, 16, 12, 18, 16, 16, 18].forEach((x, i) => (wo.getColumn(i + 1).width = x));
   let r = 5;
   for (const b of w.budgetList) {
     const x = wo.getRow(r);
     const sm = b.summary || {};
+    const rules = rulesOf(b, w.board);
     x.getCell(1).value = b.name;
     x.getCell(1).font = { bold: true };
-    x.getCell(2).value = (b.owner || b.createdBy || '').trim();
-    x.getCell(3).value = BUDGET_STATUS[b.status || 'open'];
-    x.getCell(4).value = b.createdBy || '';
+    x.getCell(2).value = siteOf(b);
+    x.getCell(3).value = (b.owner || b.createdBy || '').trim();
+    x.getCell(4).value = BUDGET_STATUS[b.status || 'open'];
+    x.getCell(5).value = b.createdBy || '';
     if (b.createdAt) {
-      x.getCell(5).value = localDate(b.createdAt);
-      x.getCell(5).numFmt = 'dd/mm/yyyy';
+      x.getCell(6).value = localDate(b.createdAt);
+      x.getCell(6).numFmt = 'dd/mm/yyyy';
     }
     if (b.summary) {
-      x.getCell(6).value = sm.items || 0;
-      x.getCell(7).value = sm.ready || 0;
-      x.getCell(8).value = sm.decided || 0;
-      x.getCell(9).value = sm.bought || 0;
-      [[10, sm.plan], [11, sm.best], [12, sm.approved]].forEach(([c, v]) => {
+      x.getCell(7).value = sm.items || 0;
+      x.getCell(8).value = sm.ready || 0;
+      x.getCell(9).value = sm.decided || 0;
+      x.getCell(10).value = sm.bought || 0;
+      [[11, sm.plan], [12, sm.best], [13, rules.site === 'REC' ? 0 : sm.approved]].forEach(([c, v]) => {
         if (v > 0) {
           x.getCell(c).value = Math.round(v) / 100;
           x.getCell(c).numFmt = BRL;
         }
       });
-      x.getCell(13).value = sm.auth || 0;
-      if (sm.auth > 0) x.getCell(13).font = { bold: true, color: { argb: 'FFC4313B' } };
+      // REC: a compra toda acima do limite; SA: materiais acima do aprovado + tolerância
+      const recTotal = sm.projected || Math.max(sm.plan || 0, sm.best || 0);
+      const over = rules.site === 'REC' ? recTotal > rules.limitCents : sm.auth > 0;
+      x.getCell(14).value = rules.site === 'REC' ? (over ? `compra acima de R$ ${String(rules.recLimit).replace('.', ',')}` : '') : sm.auth || 0;
+      if (over) x.getCell(14).font = { bold: true, color: { argb: 'FFC4313B' } };
     }
     r++;
   }
-  if (w.budgetList.length) wo.autoFilter = { from: { row: 4, column: 1 }, to: { row: r - 1, column: 13 } };
+  if (w.budgetList.length) wo.autoFilter = { from: { row: 4, column: 1 }, to: { row: r - 1, column: 14 } };
 
   /* ---------- 2. Lista geral ---------- */
   const priced = new Map();
@@ -445,7 +472,7 @@ export async function exportGeneral(w, title) {
   const wm = wb.addWorksheet('Lista geral', { views: [{ state: 'frozen', xSplit: 1, ySplit: 4 }] });
   titleRows(wm, title, `Lista geral de materiais com o último preço de cada loja (por unidade). Gerado em ${stamp()}. Amarelo = menor preço.`);
   const fixed = ['Material', 'Unidade', 'Categoria', 'Orçamentos', 'Último orçamento', 'Última qtd', 'Último aprovado (un.)', 'Menor preço', 'Loja do menor preço', 'Data do menor preço'];
-  headerRow(wm, [...fixed, ...priceSups.map((s) => s.name)], 4);
+  headerRow(wm, [...fixed, ...priceSups.map((s) => nameWithCity(s))], 4);
   [36, 10, 16, 11, 30, 10, 16, 14, 22, 14].forEach((x, i) => (wm.getColumn(i + 1).width = x));
   priceSups.forEach((_, i) => (wm.getColumn(fixed.length + 1 + i).width = 15));
   r = 5;
@@ -470,7 +497,7 @@ export async function exportGeneral(w, title) {
       const [sid, p] = prices[0];
       x.getCell(8).value = p.price;
       x.getCell(8).numFmt = BRL;
-      x.getCell(9).value = suppliers[sid].name;
+      x.getCell(9).value = nameWithCity(suppliers[sid]);
       if (p.at) {
         x.getCell(10).value = localDate(p.at);
         x.getCell(10).numFmt = 'dd/mm/yyyy';

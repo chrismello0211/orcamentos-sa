@@ -37,7 +37,7 @@ service cloud.firestore {
     function validBoard() {
       return d().size() <= 24
         && optStr('title', 120) && optNum('extraOrderCost') && optNum('targetQuotes')
-        && optNum('tolerancePct') && optNum('lockV') && optNum('lockSeq') && optStr('lockBy', 60)
+        && optNum('tolerancePct') && optNum('recLimit') && optNum('lockV') && optNum('lockSeq') && optStr('lockBy', 60)
         && optNum('appMin') && meta();
     }
     function validItem() {
@@ -98,7 +98,8 @@ service cloud.firestore {
         allow read, delete: if canUse(boardId);
         allow create, update: if canUse(boardId) && d().size() <= 30
           && reqStr('name', 160) && optStr('status', 20) && optStr('notes', 2000)
-          && optStr('owner', 60) && (!has('freights') || d().freights is map) && meta();
+          && optStr('owner', 60) && optStr('site', 10)
+          && (!has('freights') || d().freights is map) && meta();
 
         match /items/{id} {
           allow read, delete: if canUse(boardId);
@@ -131,7 +132,8 @@ service cloud.firestore {
           && optNum('discountPct') && optStr('leadTime', 120) && optStr('payment', 300)
           && optStr('notes', 5000) && optStr('email', 200) && optStr('address', 500)
           && optStr('orderAdvance', 120) && optStr('bulk', 20) && optStr('logo', 200000)
-          && optStr('sector', 120) && optStr('cnpj', 30) && optStr('contact', 120) && meta();
+          && optStr('sector', 120) && optStr('dimension', 120) && optStr('city', 120)
+          && optBool('deliversSA') && optStr('cnpj', 30) && optStr('contact', 120) && meta();
       }
 
       match /presence/{id} {

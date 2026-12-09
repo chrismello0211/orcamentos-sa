@@ -26,6 +26,7 @@ def carry(src, dst, url):
 def new_budget(pg, name, owner=None):
     pg.click('.view__head .btn--primary, .empty .btn--primary')
     pg.fill('.dialog input.input >> nth=0', name)
+    pg.click('.dialog .segmented__opt >> text=SA')
     if owner is not None:
         pg.fill('.dialog input[list="owners-new"]', owner)
     pg.click('.check-line input')  # sem colar lista agora

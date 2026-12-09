@@ -13,6 +13,7 @@ import { MATCH_SURE } from '../lib/reader/match.js';
 import { brDate, r2, r4, near, guessKind } from '../lib/reader/normalize.js';
 import { parseList } from '../lib/paste.js';
 import { complianceOf } from '../lib/analysis.js';
+import { titleCity, cityFromAddress, nameWithCity } from '../lib/places.js';
 import {
   FileScan,
   Camera,
@@ -624,6 +625,7 @@ function initialSupplier(result, d) {
     phone: f.phone || '',
     email: f.email || '',
     address: f.address || '',
+    city: titleCity(f.city) || cityFromAddress(f.address),
     contact: f.seller || '',
     url: f.website || '',
   };
@@ -634,13 +636,13 @@ function initialSupplier(result, d) {
 function missingFields(sup, fields) {
   if (!sup) return {};
   const out = {};
-  for (const k of ['cnpj', 'phone', 'email', 'address', 'contact', 'url']) {
+  for (const k of ['cnpj', 'phone', 'email', 'address', 'city', 'contact', 'url']) {
     if (fields[k] && !String(sup[k] || '').trim()) out[k] = fields[k];
   }
   return out;
 }
 
-const FIELD_LABEL = { cnpj: 'CNPJ', phone: 'Telefone', email: 'E-mail', address: 'Endereço', contact: 'Vendedor', url: 'Site' };
+const FIELD_LABEL = { cnpj: 'CNPJ', phone: 'Telefone', email: 'E-mail', address: 'Endereço', city: 'Cidade', contact: 'Vendedor', url: 'Site' };
 
 function ReviewStep({ result, parts, onDone, onOther }) {
   const { session } = useBoard();
@@ -1051,7 +1053,7 @@ function SupplierSection({ sup, setSup, d, fill, showErrors, result }) {
             <optgroup label="Lojas do cadastro">
               {d.supplierList.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name}
+                  {nameWithCity(s)}
                 </option>
               ))}
             </optgroup>
@@ -1094,10 +1096,11 @@ const SUP_FIELDS = [
   ['contact', 'Vendedor', 120, 'text'],
   ['email', 'E-mail', 200, 'email'],
   ['address', 'Endereço', 500, 'text'],
+  ['city', 'Cidade', 120, 'text'],
 ];
 
 function NewSupplierFields({ f, set }) {
-  const found = SUP_FIELDS.filter(([k]) => f[k]);
+  const found = SUP_FIELDS.filter(([k]) => f[k] && !(k === 'city' && normalize(f.address).includes(normalize(f.city))));
   const [open, setOpen] = useState(found.length === 0);
   return (
     <>
@@ -1120,7 +1123,7 @@ function NewSupplierFields({ f, set }) {
             {found.map(([k, label], i) => (
               <span key={k}>
                 {i > 0 ? ' · ' : ''}
-                {k === 'phone' || k === 'email' || k === 'address' ? f[k] : `${label === 'Vendedor' ? 'vendedor' : label} ${f[k]}`}
+                {k === 'phone' || k === 'email' || k === 'address' || k === 'city' ? f[k] : `${label === 'Vendedor' ? 'vendedor' : label} ${f[k]}`}
               </span>
             ))}
           </span>

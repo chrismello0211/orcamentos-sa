@@ -34,6 +34,7 @@ with sync_playwright() as p:
     a.bring_to_front()
     a.click('.empty .btn--primary')
     a.fill('.dialog input.input >> nth=0', 'Orçamento Priscila, banheiro')
+    a.click('.dialog .segmented__opt >> text=SA')
     a.click('.check-line input')  # sem colar lista agora
     a.click('.dialog__actions .btn--primary')
     a.wait_for_selector('.quickadd__name')

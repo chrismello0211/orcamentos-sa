@@ -56,6 +56,7 @@ with sync_playwright() as p:
     pg.wait_for_selector('.dialog', state='detached')
     pg.click('.empty .btn--primary')
     pg.fill('.dialog input.input >> nth=0', 'Avaliação')
+    pg.click('.dialog .segmented__opt >> text=SA')
     pg.click('.dialog__actions .btn--primary')
     pg.wait_for_selector('.paste__area')
     pg.fill('.paste__area', LIST)

@@ -15,6 +15,8 @@ function freightSource(d, supplierId) {
 }
 import { qtyLabel, unitShort } from '../lib/units.js';
 import { optimize, planFromDecisions, qtyOf, toCents, overApproved } from '../lib/analysis.js';
+import { nameWithCity, cityTag } from '../lib/places.js';
+import { SupName } from '../ui/supname.jsx';
 import { ApprovalNote } from './materials.jsx';
 import { exportExcel } from '../lib/export-lazy.js';
 import { budgetHref } from '../routes.js';
@@ -25,7 +27,8 @@ export function WhereView() {
   const d = useDerived();
   const extra = d.board?.extraOrderCost || 0;
   const result = useMemo(() => optimize({ items: d.itemList, suppliers: d.costSuppliers, index: d.index, extraOrderCost: extra }), [d, extra]);
-  const plan = useMemo(() => planFromDecisions({ items: d.itemList, suppliers: d.costSuppliers, index: d.index, tolerancePct: d.tolerance }), [d]);
+  const plan = useMemo(() => planFromDecisions({ items: d.itemList, suppliers: d.costSuppliers, index: d.index, tolerancePct: d.apTol }), [d]);
+  const isSA = d.site === 'SA';
   const complete = result.perK.filter((o) => o.complete);
   const recK = result.recommended?.used ?? null;
   const [selK, setSelK] = useState(recK);
@@ -83,6 +86,8 @@ export function WhereView() {
   };
 
   const diffVsCheapest = selected.total - cheapest.total;
+  // REC: a combinação mostrada passa do limite da compra
+  const recOver = d.rules.limitCents != null && selected.total > d.rules.limitCents;
 
   return (
     <section class="view where" aria-label="Onde comprar">
@@ -112,7 +117,9 @@ export function WhereView() {
           <ul class="suggest__stores">
             {selected.stores.map((st) => (
               <li key={st.supplierId} class="store-chip">
-                <span class="store-chip__name">{name(st.supplierId)}</span>
+                <span class="store-chip__name">
+                  <SupName s={d.suppliers[st.supplierId]} sa={isSA} />
+                </span>
                 <span class="store-chip__meta">
                   {plural(st.count, 'item', 'itens')}, <span class="num">{cents(st.total)}</span>
                   {st.freightKnown ? `, frete ${freightText(st)}${freightSource(d, st.supplierId)}` : ''}
@@ -128,8 +135,14 @@ export function WhereView() {
             </button>
             <span class="suggest__hint">Marca a loja de cada material no plano abaixo. Depois dá para trocar item por item.</span>
           </div>
-          {(result.missing.length > 0 || selected.unknownFreight > 0 || !result.exact || result.forcedAuth.length > 0 || result.avoidedAuth > 0) && (
+          {(result.missing.length > 0 || selected.unknownFreight > 0 || !result.exact || result.forcedAuth.length > 0 || result.avoidedAuth > 0 || recOver) && (
             <ul class="suggest__warns">
+              {recOver && (
+                <li class="is-bad">
+                  <Icon i={ShieldAlert} size={16} />
+                  Passa de {money(d.rules.recLimit)}: no REC, esta compra vai precisar de aprovação.
+                </li>
+              )}
               {result.forcedAuth.length > 0 && (
                 <li class="is-bad">
                   <Icon i={ShieldAlert} size={16} />
@@ -200,9 +213,19 @@ export function WhereView() {
             <label for="extra-cost">Cada loja a mais custa</label>
             <NumberField id="extra-cost" money prefix="R$" value={extra || 0} allowEmpty={false} onSave={(v) => session.actions.updateBoard({ extraOrderCost: v || 0 })} />
             <p class="field__hint">Use para pesar o trabalho de buscar em mais um lugar (deslocamento, tempo). Vale para todos os orçamentos.</p>
-            <label for="tolerance">Tolerância sobre o aprovado</label>
-            <NumberField id="tolerance" suffix="%" value={d.tolerance} allowEmpty={false} onSave={(v) => session.actions.updateBoard({ tolerancePct: v ?? 10 })} />
-            <p class="field__hint">Até esse percentual acima do valor aprovado, pode comprar sem pedir autorização. Vale para todos os orçamentos.</p>
+            {isSA ? (
+              <>
+                <label for="tolerance">Tolerância sobre o aprovado</label>
+                <NumberField id="tolerance" suffix="%" value={d.tolerance} allowEmpty={false} onSave={(v) => session.actions.updateBoard({ tolerancePct: v ?? 10 })} />
+                <p class="field__hint">Até esse percentual acima do valor aprovado, pode comprar sem pedir autorização. Vale para todos os orçamentos do SA.</p>
+              </>
+            ) : (
+              <>
+                <label for="rec-limit">No REC, precisa de aprovação acima de</label>
+                <NumberField id="rec-limit" money prefix="R$" value={d.rules.recLimit} allowEmpty={false} onSave={(v) => session.actions.updateBoard({ recLimit: v ?? 700 })} />
+                <p class="field__hint">Total da compra, com frete. Vale para todos os orçamentos do REC.</p>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -212,9 +235,70 @@ export function WhereView() {
   );
 }
 
+/** REC: a compra toda passa do limite e precisa de aprovação. */
+function RecBox({ plan, d }) {
+  const { ui } = useBoard();
+  const p = d.purchase;
+  const limit = d.rules.recLimit;
+  const copy = async () => {
+    const lines = plan.groups.map((g) => `• ${nameWithCity(d.suppliers[g.supplierId])}: ${plural(g.rows.length, 'item', 'itens')}, ${cents(g.total)}${g.freight ? ` (frete ${cents(g.freight)})` : ''}`);
+    const text = [
+      `Pedido de aprovação (REC): ${d.budget?.name || d.board?.title || 'Orçamento'} (${dateStr(Date.now())})`,
+      `Compra total: ${cents(p.projected)} (limite ${money(limit)})`,
+      ...(lines.length ? ['Lojas escolhidas:', ...lines] : []),
+      ...(p.pending > 0 ? [`Ainda sem loja: ${plural(plan.undecided.length, 'material', 'materiais')}, ${cents(p.pending)} pelo menor preço.`] : []),
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Pedido copiado. É só colar no Teams ou no e-mail.');
+    } catch {
+      toast('Não deu para copiar. Tente de novo.', { tone: 'bad' });
+    }
+  };
+  return (
+    <article class="authbox" aria-labelledby="rec-title">
+      <header class="authbox__head">
+        <Icon i={ShieldAlert} size={20} />
+        <div>
+          <h3 id="rec-title" class="h3">
+            A compra passa de {money(limit)}: precisa de aprovação
+          </h3>
+          <p class="authbox__lede">
+            Total <strong class="num">{cents(p.projected)}</strong>
+            {p.pending > 0 ? (
+              <>
+                : {cents(p.decided)} nas lojas escolhidas, com frete, e {cents(p.pending)} pelo menor preço do que ainda está sem loja.
+              </>
+            ) : (
+              ', com frete.'
+            )}
+          </p>
+        </div>
+        <button class="btn btn--sm" onClick={copy}>
+          <Icon i={Copy} size={16} />
+          Copiar pedido
+        </button>
+      </header>
+      {plan.groups.length > 0 && (
+        <ul class="authbox__list">
+          {plan.groups.map((g) => (
+            <li key={g.supplierId}>
+              <button class="linklike authbox__name" onClick={() => ui.set({ supplierId: g.supplierId })}>
+                {nameWithCity(d.suppliers[g.supplierId])}
+              </button>
+              <span class="muted">{plural(g.rows.length, 'item', 'itens')}</span>
+              <span class="authbox__nums num">{cents(g.total)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </article>
+  );
+}
+
 function AuthBox({ plan, d }) {
   const { ui } = useBoard();
-  const name = (id) => d.suppliers[id]?.name || 'Loja';
+  const name = (id) => nameWithCity(d.suppliers[id]) || 'Loja';
   const copy = async () => {
     const lines = plan.needAuth.map(
       (r) =>
@@ -292,7 +376,9 @@ function Plan({ plan, d }) {
         <option value="">Sem loja</option>
         {opts.map((o, i) => (
           <option key={o.supplierId} value={o.supplierId}>
-            {name(o.supplierId)} ({money(o.price)}){o.quote.availability === 'out' ? ', em falta' : ''}
+            {/* preço antes da cidade: o seletor fechado corta o fim do texto */}
+            {d.suppliers[o.supplierId]?.name || 'Loja'} ({money(o.price)}){o.quote.availability === 'out' ? ', em falta' : ''}
+            {cityTag(d.suppliers[o.supplierId]) ? ` — ${cityTag(d.suppliers[o.supplierId])}` : ''}
           </option>
         ))}
       </select>
@@ -328,6 +414,11 @@ function Plan({ plan, d }) {
               {plan.withApprovalCount === plan.decidedCount ? 'Aprovado' : `Aprovado (${plan.withApprovalCount} itens)`}: <span class="num">{cents(plan.approvedTotal)}</span>
             </span>
           )}
+          {d.purchase && (
+            <span class={`plan__appr ${d.purchase.over ? 'is-over' : ''}`}>
+              {d.purchase.over ? 'Passa do limite do REC' : 'Dentro do limite do REC'}: <span class="num">{money(d.rules.recLimit)}</span>
+            </span>
+          )}
         </div>
         <div class="plan__tools">
           <button class="btn" onClick={exportNow}>
@@ -342,12 +433,13 @@ function Plan({ plan, d }) {
       </div>
 
       {plan.needAuth.length > 0 && <AuthBox plan={plan} d={d} />}
+      {d.purchase?.over && <RecBox plan={plan} d={d} />}
 
       {plan.groups.map((g) => (
         <article key={g.supplierId} class="pgroup">
           <header class="pgroup__head">
             <button class="pgroup__name" onClick={() => ui.set({ supplierId: g.supplierId })}>
-              {name(g.supplierId)}
+              <SupName s={d.suppliers[g.supplierId]} sa={d.site === 'SA'} />
             </button>
             <span class="muted">{plural(g.rows.length, 'item', 'itens')}</span>
             <strong class="pgroup__total num">{cents(g.total)}</strong>

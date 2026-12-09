@@ -6079,3 +6079,157 @@ textarea.iline__desc:focus {
     width: 92px;
   }
 }
+
+/* ----- cidade da loja, entrega no SA, dimensão › setor ----- */
+.supcity {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 7px;
+  color: var(--ink-3);
+  font-size: 0.86em;
+  font-weight: 550;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.supcity .icon {
+  flex: none;
+}
+.tag--sa {
+  gap: 3px;
+  margin-left: 7px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  vertical-align: middle;
+}
+.scard__city {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 1px;
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 620;
+}
+.scard__city .icon {
+  color: var(--pen);
+}
+.scard__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+.scard__sep {
+  margin: 0 5px;
+  color: var(--ink-3);
+}
+.scard__sector.scard__sa {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.filters--sub {
+  align-items: center;
+  flex-basis: 100%;
+}
+.filters__label {
+  margin-right: 2px;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 600;
+}
+.fchip--sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.combo__city {
+  margin-left: auto;
+  padding-left: 10px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+/* ----- SA ou REC ----- */
+.site {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 8px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  vertical-align: 2px;
+}
+.site--sa {
+  background: var(--pen-soft);
+  color: var(--pen);
+}
+.site--rec {
+  background: #f3e8fb;
+  color: #7a3aa3;
+}
+.site-select .select {
+  height: 34px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+.site-select.site--sa,
+.site-select.site--rec {
+  padding: 0;
+  background: none;
+}
+.site-select.site--sa .select {
+  color: var(--pen);
+}
+.site-select.site--rec .select {
+  color: #7a3aa3;
+}
+.site-field {
+  margin-top: 14px;
+}
+.site-field .segmented {
+  align-self: flex-start;
+}
+.site-field.has-error .segmented {
+  outline: 2px solid var(--bad);
+  outline-offset: 2px;
+  border-radius: 10px;
+}
+.site-field.has-error .field__hint {
+  color: var(--bad);
+  font-weight: 600;
+}
+.summary__appr.is-over {
+  color: var(--bad);
+  font-weight: 600;
+}
+.qchip__city {
+  margin-left: -3px;
+  color: var(--ink-3);
+  font-size: 12px;
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map__supcity {
+  display: block;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 550;
+}
+.appr-rec {
+  margin: 4px 0 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f7f0fc;
+  color: #5d2d80;
+}
+.site-field .segmented__opt {
+  min-width: 78px;
+  justify-content: center;
+}

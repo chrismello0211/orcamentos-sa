@@ -1,8 +1,9 @@
 import { createContext } from 'preact';
 import { useContext, useMemo } from 'preact/hooks';
 import { useStore } from './data/store.js';
-import { buildIndex, itemStatus, bestOption, qtyOf, toCents, approvalOf, complianceOf, DEFAULT_TOLERANCE } from './lib/analysis.js';
+import { buildIndex, itemStatus, bestOption, qtyOf, toCents, approvalOf, complianceOf, rulesOf, planFromDecisions, purchaseCheck } from './lib/analysis.js';
 import { normalize } from './lib/format.js';
+import { supplierCity } from './lib/places.js';
 
 export const BoardCtx = createContext(null);
 export const useBoard = () => useContext(BoardCtx);
@@ -22,8 +23,10 @@ export function useDerived() {
   return useMemo(() => {
     const itemList = Object.values(items).sort((a, b) => (a.order || 0) - (b.order || 0) || String(a.id).localeCompare(String(b.id)));
     const quoteList = Object.values(quotes);
-    const tolerance = Number.isFinite(board?.tolerancePct) ? board.tolerancePct : DEFAULT_TOLERANCE;
-    const index = buildIndex(itemList, suppliers, quoteList, tolerance);
+    // SA: valor aprovado por material + tolerância; REC: só o total da compra (apTol = false)
+    const rules = rulesOf(budget, board);
+    const { tolerance, apTol } = rules;
+    const index = buildIndex(itemList, suppliers, quoteList, apTol);
     const status = new Map();
     const approvals = new Map();
     const authItems = new Set();
@@ -45,7 +48,7 @@ export function useDerived() {
         bestSum += Math.round(qtyOf(it) * toCents(best.price));
       }
       if (st !== 'none' && st !== 'one') readyCount++;
-      const ap = approvalOf(it, tolerance);
+      const ap = approvalOf(it, apTol);
       if (ap) {
         approvals.set(it.id, ap);
         approvedSum += ap.total;
@@ -61,6 +64,8 @@ export function useDerived() {
     }
     const supplierList = Object.values(suppliers).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
     const costSuppliers = withBudgetFreight(suppliers, budget?.freights);
+    // REC: a compra toda (lojas escolhidas + o que falta escolher) contra o limite
+    const purchase = rules.limitCents != null ? purchaseCheck(planFromDecisions({ items: itemList, suppliers: costSuppliers, index, tolerancePct: false }), rules.limitCents) : null;
     const docList = Object.values(docs || {}).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     const categories = [...new Set(itemList.map((i) => i.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
     const knownNames = [...new Set([...itemList, ...quoteList, ...supplierList].flatMap((d) => [d.createdBy, d.updatedBy]).filter(Boolean))];
@@ -84,6 +89,10 @@ export function useDerived() {
       knownNames,
       target,
       tolerance,
+      apTol,
+      rules,
+      site: rules.site,
+      purchase,
       approvals,
       authItems,
       approvedSum,
@@ -136,7 +145,7 @@ export function useWorkspace() {
 
 export function matchesSearch(item, q, suppliers, index) {
   if (!q) return true;
-  const hay = normalize([item.name, item.spec, item.category, item.notes, ...(index.get(item.id) || []).map((o) => suppliers[o.supplierId]?.name)].join(' '));
+  const hay = normalize([item.name, item.spec, item.category, item.notes, ...(index.get(item.id) || []).map((o) => `${suppliers[o.supplierId]?.name || ''} ${supplierCity(suppliers[o.supplierId])}`)].join(' '));
   return q
     .split(/\s+/)
     .filter(Boolean)

@@ -3,7 +3,8 @@
 import { createStore } from './store.js';
 import { cleanUnit } from '../lib/units.js';
 import { normalize } from '../lib/format.js';
-import { budgetSummary } from '../lib/analysis.js';
+import { budgetSummary, rulesOf } from '../lib/analysis.js';
+import { normSupplier } from '../lib/places.js';
 
 const ONLINE_MS = 75 * 1000;
 const STALE_PRESENCE_MS = 24 * 60 * 60 * 1000;
@@ -126,7 +127,8 @@ function cleanSupplier(d) {
   for (const k of ['url']) if (k in d) out[k] = str(d[k], 1000);
   for (const k of ['email']) if (k in d) out[k] = str(d[k], 200);
   for (const k of ['address']) if (k in d) out[k] = str(d[k], 500);
-  for (const k of ['leadTime', 'orderAdvance', 'sector']) if (k in d) out[k] = str(d[k], 120);
+  for (const k of ['leadTime', 'orderAdvance', 'sector', 'dimension', 'city']) if (k in d) out[k] = str(d[k], 120);
+  if ('deliversSA' in d) out.deliversSA = !!d.deliversSA;
   for (const k of ['payment']) if (k in d) out[k] = str(d[k], 300);
   for (const k of ['notes']) if (k in d) out[k] = str(d[k], 5000);
   if ('bulk' in d) out.bulk = BULK.includes(d.bulk) ? d.bulk : null;
@@ -272,6 +274,9 @@ export function openBoard({ backend, boardId, getMe, onError }) {
         obj[d.id] = { id: d.id, ...d.data, seenAt };
         if (now - lastSeen > STALE_PRESENCE_MS && lastSeen) backend.del(`${base}/presence/${d.id}`).catch(() => {});
       }
+    } else if (coll === 'suppliers') {
+      // cadastros antigos: "Dimensão / setor" num campo só vira dimensão + setor
+      for (const d of snap.docs) obj[d.id] = normSupplier({ id: d.id, ...d.data });
     } else {
       for (const d of snap.docs) obj[d.id] = { id: d.id, ...d.data };
     }
@@ -310,10 +315,11 @@ export function openBoard({ backend, boardId, getMe, onError }) {
   const qp = (budgetId, id) => `${bpath(budgetId)}/quotes/${id}`;
   const dp = (budgetId, id) => `${bpath(budgetId)}/docs/${id}`;
   const active = () => store.get().budgetId;
-  const summaryOf = (items, quotes = []) => {
+  const summaryOf = (items, quotes = [], budget = null) => {
     const st = store.get();
-    const tol = Number.isFinite(st.board?.tolerancePct) ? st.board.tolerancePct : undefined;
-    return budgetSummary({ items, quotes, suppliers: st.suppliers, tolerancePct: tol, target: st.board?.targetQuotes || undefined });
+    // REC não tem valor aprovado por material (apTol = false)
+    const { apTol } = rulesOf(budget, st.board);
+    return budgetSummary({ items, quotes, suppliers: st.suppliers, tolerancePct: apTol, target: st.board?.targetQuotes || undefined });
   };
 
   /* ---------- lista geral de materiais ---------- */
@@ -546,7 +552,10 @@ export function openBoard({ backend, boardId, getMe, onError }) {
     email: '',
     url: '',
     address: '',
+    city: '',
+    dimension: '',
     sector: '',
+    deliversSA: false,
     leadTime: '',
     orderAdvance: '',
     payment: '',
@@ -574,6 +583,7 @@ export function openBoard({ backend, boardId, getMe, onError }) {
       if ('title' in patch) out.title = str(patch.title, 120) || 'Orçamentos';
       if ('extraOrderCost' in patch) out.extraOrderCost = Math.max(0, numOrNull(patch.extraOrderCost) || 0);
       if ('tolerancePct' in patch) out.tolerancePct = Math.min(100, Math.max(0, numOrNull(patch.tolerancePct) ?? 10));
+      if ('recLimit' in patch) out.recLimit = Math.max(0, numOrNull(patch.recLimit) ?? 700);
       return backend.update(base, { ...out, ...meta(false) }).catch(fail('salvar o quadro'));
     },
 
@@ -632,8 +642,9 @@ export function openBoard({ backend, boardId, getMe, onError }) {
       actions.openBudget(null);
     },
 
-    /** Cria um orçamento (opcionalmente já com materiais) e devolve o id. */
-    createBudget({ name, items = [], owner }) {
+    /** Cria um orçamento (opcionalmente já com materiais) e devolve o id. `site`: 'SA' ou 'REC'. */
+    createBudget({ name, items = [], owner, site = 'SA' }) {
+      const where = site === 'REC' ? 'REC' : 'SA';
       const id = backend.newId(`${base}/budgets`);
       const t0 = Date.now();
       const docs = [];
@@ -648,9 +659,9 @@ export function openBoard({ backend, boardId, getMe, onError }) {
           ops.push({ op: 'set', path: ip(id, itemId), data: { ...data, ...meta(true) } });
         });
       }
-      const summary = { ...summaryOf(docs), activityAt: t0 };
+      const summary = { ...summaryOf(docs, [], { site: where }), activityAt: t0 };
       const who = str(owner, 60) || str(getMe()?.name, 60);
-      ops.unshift({ op: 'set', path: bpath(id), data: { name: str(name, 160) || 'Novo orçamento', status: 'open', ...(who ? { owner: who } : {}), summary, ...meta(true) } });
+      ops.unshift({ op: 'set', path: bpath(id), data: { name: str(name, 160) || 'Novo orçamento', status: 'open', site: where, ...(who ? { owner: who } : {}), summary, ...meta(true) } });
       backend.batch(ops).catch(fail('criar o orçamento'));
       return id;
     },
@@ -662,6 +673,7 @@ export function openBoard({ backend, boardId, getMe, onError }) {
       const summary = summaryOf(
         items.map((d) => ({ id: d.id, ...d.data })),
         quotes.map((d) => ({ id: d.id, ...d.data })),
+        store.get().budgets[budgetId],
       );
       summary.activityAt = Math.max(summary.activityAt, Date.now());
       await actions.writeSummary(budgetId, summary);
@@ -673,6 +685,7 @@ export function openBoard({ backend, boardId, getMe, onError }) {
       if ('status' in patch) out.status = STATUSES.includes(patch.status) ? patch.status : 'open';
       if ('notes' in patch) out.notes = str(patch.notes, 2000);
       if ('owner' in patch) out.owner = str(patch.owner, 60);
+      if ('site' in patch) out.site = patch.site === 'REC' ? 'REC' : 'SA';
       return backend.update(bpath(budgetId), { ...out, ...meta(false) }).catch(fail('salvar o orçamento'));
     },
 
@@ -717,13 +730,14 @@ export function openBoard({ backend, boardId, getMe, onError }) {
     },
 
     /** Cria uma cópia só com os materiais (sem cotações nem escolhas). */
-    async duplicateBudget(budgetId, name, owner) {
+    async duplicateBudget(budgetId, name, owner, site) {
       const items = await backend.getColl(`${bpath(budgetId)}/items`);
       const list = items
         .map((d) => d.data)
         .sort((a, b) => (a.order || 0) - (b.order || 0))
         .map(({ name: n, spec, notes, category, unit, qty, approved, approvedPer }) => ({ name: n, spec, notes, category, unit, qty, approved, approvedPer }));
-      return actions.createBudget({ name, items: list, owner });
+      const from = store.get().budgets[budgetId];
+      return actions.createBudget({ name, items: list, owner, site: site || (from?.site === 'REC' ? 'REC' : 'SA') });
     },
 
     /* ----- itens do orçamento aberto ----- */

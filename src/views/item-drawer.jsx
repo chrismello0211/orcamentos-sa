@@ -8,6 +8,7 @@ import { money, cents, pct, parseNumber, moneyInput, normalize, relTime, dateStr
 import { qtyLabel, unitShort, UNIT_SUGGESTIONS } from '../lib/units.js';
 import { bestOption, qtyOf, toCents, STATUS_LABEL, approvalOf, complianceOf } from '../lib/analysis.js';
 import { ApprovalNote } from './materials.jsx';
+import { SupName } from '../ui/supname.jsx';
 import { X, Plus, Pencil, Trash2, ExternalLink, Check, PackageCheck, Truck } from 'lucide';
 
 const AVAIL = [
@@ -161,7 +162,7 @@ function ItemPanel({ item, d, close }) {
                     <div class="qcard__main">
                       <div class="qcard__top">
                         <button class="qcard__store" onClick={() => ui.set({ supplierId: o.supplierId })}>
-                          {s?.name}
+                          <SupName s={s} sa={d.site === 'SA'} />
                         </button>
                         <span class="qcard__price num">
                           <span class={isBest ? 'marker' : ''}>{Number.isFinite(o.price) ? money(o.price) : 'sem preço'}</span>
@@ -267,6 +268,14 @@ function ApprovedField({ item, d }) {
   const per = item.approvedPer === 'unit' ? 'unit' : 'total';
   const ap = d.approvals.get(item.id);
   const save = (patch) => session.actions.updateItem(item.id, patch);
+  // REC: não há valor aprovado por material, só o limite da compra toda
+  if (d.site === 'REC') {
+    return (
+      <p class="field__hint appr-rec">
+        Orçamento do REC: não tem valor aprovado por material. Se a compra toda passar de {money(d.rules.recLimit)}, ela precisa de aprovação (o aviso aparece em Onde comprar).
+      </p>
+    );
+  }
   return (
     <div class="field appr-field">
       <label class="field__label" for="it-appr">
@@ -323,6 +332,8 @@ function QuoteForm({ item, d, quote = null, onDone, autoFocus }) {
   const a = session.actions;
   const editingSupplier = quote ? d.suppliers[quote.supplierId] : null;
   const [store, setStore] = useState(editingSupplier?.name || '');
+  // loja escolhida na lista (duas lojas com o mesmo nome em cidades diferentes não se confundem)
+  const [pickedId, setPickedId] = useState(null);
   const [price, setPrice] = useState(quote && Number.isFinite(quote.price) ? moneyInput(quote.price) : '');
   const [avail, setAvail] = useState(quote?.availability || 'ok');
   const [url, setUrl] = useState(quote?.url || '');
@@ -337,7 +348,7 @@ function QuoteForm({ item, d, quote = null, onDone, autoFocus }) {
   }, []);
 
   const n = parseNumber(price);
-  const match = Object.values(d.suppliers).find((s) => normalize(s.name) === normalize(store));
+  const match = (pickedId && d.suppliers[pickedId]) || Object.values(d.suppliers).find((s) => normalize(s.name) === normalize(store));
   const already = !quote && match ? d.quotes[`${item.id}_${match.id}`] : null;
   const total = n ? Math.round(qtyOf(item) * Math.round(n * 100)) : null;
 
@@ -359,6 +370,7 @@ function QuoteForm({ item, d, quote = null, onDone, autoFocus }) {
     toast(quote ? 'Cotação atualizada' : `Cotação salva (${name})`);
     if (!quote) {
       setStore('');
+      setPickedId(null);
       setPrice('');
       setAvail('ok');
       setUrl('');
@@ -384,10 +396,12 @@ function QuoteForm({ item, d, quote = null, onDone, autoFocus }) {
               value={store}
               onInput={(v) => {
                 setStore(v);
+                setPickedId(null);
                 setError('');
               }}
               onPick={(s) => {
                 setStore(s.name);
+                setPickedId(s.id);
                 setTimeout(() => priceRef.current?.focus(), 20);
               }}
             />

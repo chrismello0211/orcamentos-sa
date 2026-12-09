@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useBoard, useWorkspace } from '../ctx.js';
 import { useStore } from '../data/store.js';
 import { Drawer, Dialog, Icon, TextField, Field, toast, confirmAction } from '../ui/kit.jsx';
+import { nameWithCity } from '../lib/places.js';
+import { SupName } from '../ui/supname.jsx';
 import { money, plural, relTime, dateStr, normalize } from '../lib/format.js';
 import { unitShort, UNIT_SUGGESTIONS } from '../lib/units.js';
 import { budgetHref } from '../routes.js';
@@ -196,7 +198,7 @@ export function GeneralView() {
                         {money(best.price)}/{unitShort(m.unit || 'un')}
                       </strong>
                       <span class="grow__store">
-                        {w.suppliers[best.supplierId]?.name}
+                        {nameWithCity(w.suppliers[best.supplierId])}
                         {best.at ? `, ${relTime(best.at)}` : ''}
                       </span>
                       {prices.length > 1 && <span class="grow__more">{plural(prices.length, 'loja', 'lojas')} com preço</span>}
@@ -387,7 +389,7 @@ function MaterialPanel({ m, w, close }) {
                 <li key={p.supplierId}>
                   <button class="mini-row" onClick={() => ui.set({ materialId: null, supplierId: p.supplierId })}>
                     <span class="mini-row__name">
-                      {w.suppliers[p.supplierId]?.name}
+                      <SupName s={w.suppliers[p.supplierId]} />
                       <span class="muted">
                         {' '}
                         {p.at ? relTime(p.at) : ''}

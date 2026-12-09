@@ -15,12 +15,31 @@ export function qtyOf(item) {
 }
 
 export const DEFAULT_TOLERANCE = 10;
+export const DEFAULT_REC_LIMIT = 700;
+
+/** Para onde é o orçamento. Os antigos (sem a escolha) são do SA. */
+export const siteOf = (budget) => (budget?.site === 'REC' ? 'REC' : 'SA');
+
+/**
+ * Regras de aprovação de cada lugar:
+ * - SA: cada material tem um valor aprovado e pode passar até a tolerância (10%);
+ * - REC: sem valor por material; a compra toda acima do limite (R$ 700) precisa de aprovação.
+ * `apTol` vai para as contas abaixo: a tolerância no SA, `false` no REC (desliga o valor por item).
+ */
+export function rulesOf(budget, board) {
+  const site = siteOf(budget);
+  const tolerance = Number.isFinite(board?.tolerancePct) ? board.tolerancePct : DEFAULT_TOLERANCE;
+  const limit = Number.isFinite(board?.recLimit) && board.recLimit >= 0 ? board.recLimit : DEFAULT_REC_LIMIT;
+  return { site, tolerance, apTol: site === 'REC' ? false : tolerance, recLimit: limit, limitCents: site === 'REC' ? Math.round(limit * 100) : null };
+}
 
 /**
  * Valor aprovado do material. `approvedPer` diz se o número digitado é por unidade ou o total do item.
- * Devolve centavos: total aprovado e limite (aprovado + tolerância).
+ * Devolve centavos: total aprovado e limite (aprovado + tolerância). Com `tolerancePct === false`
+ * (orçamento do REC), não há valor por material.
  */
 export function approvalOf(item, tolerancePct = DEFAULT_TOLERANCE) {
+  if (tolerancePct === false) return null;
   const a = Number(item?.approved);
   if (!Number.isFinite(a) || a <= 0) return null;
   const qty = qtyOf(item);
@@ -348,7 +367,9 @@ export function planFromDecisions({ items, suppliers, index, tolerancePct = DEFA
   const withApproval = rows.filter((r) => r.approval);
   const approvedTotal = withApproval.reduce((s, r) => s + r.approval.total, 0);
   const approvedLines = withApproval.reduce((s, r) => s + r.line, 0);
-  return { groups: list, undecided, noQuotes, total, decidedCount, needAuth, approvedTotal, approvedLines, withApprovalCount: withApproval.length };
+  // o que falta escolher, pelo menor preço (sem frete): dá a ideia do total da compra
+  const pendingBest = undecided.reduce((s, u) => s + (u.item.bought ? 0 : Math.round(qtyOf(u.item) * toCents(u.best.price))), 0);
+  return { groups: list, undecided, noQuotes, total, projected: total + pendingBest, pendingBest, decidedCount, needAuth, approvedTotal, approvedLines, withApprovalCount: withApproval.length };
 }
 
 /** Números por fornecedor para a aba Fornecedores. */
@@ -378,7 +399,7 @@ export function supplierStats({ items, suppliers, index }) {
  */
 export function budgetSummary({ items, quotes = [], suppliers, tolerancePct = DEFAULT_TOLERANCE, target = TARGET_QUOTES, index }) {
   const idx = index || buildIndex(items, suppliers, quotes, tolerancePct);
-  const out = { items: items.length, ready: 0, decided: 0, bought: 0, auth: 0, plan: 0, best: 0, approved: 0, activityAt: 0 };
+  const out = { items: items.length, ready: 0, decided: 0, bought: 0, auth: 0, plan: 0, projected: 0, best: 0, approved: 0, activityAt: 0 };
   const seen = (t) => {
     if (Number.isFinite(t) && t > out.activityAt) out.activityAt = t;
   };
@@ -400,6 +421,17 @@ export function budgetSummary({ items, quotes = [], suppliers, tolerancePct = DE
     seen(it.updatedAt);
   }
   for (const q of quotes) seen(q.updatedAt);
-  out.plan = planFromDecisions({ items, suppliers, index: idx, tolerancePct }).total;
+  const plan = planFromDecisions({ items, suppliers, index: idx, tolerancePct });
+  out.plan = plan.total;
+  out.projected = plan.projected;
   return out;
+}
+
+/**
+ * Compra do REC: total das lojas escolhidas (com frete) mais o menor preço do que ainda está
+ * sem loja. `over` = passa do limite (precisa de aprovação). Centavos.
+ */
+export function purchaseCheck(plan, limitCents) {
+  if (limitCents == null) return null;
+  return { limit: limitCents, decided: plan.total, projected: plan.projected, pending: plan.pendingBest, over: plan.projected > limitCents, decidedOver: plan.total > limitCents };
 }

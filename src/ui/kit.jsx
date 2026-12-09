@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, useCallback } from 'preact/hooks';
 import { createStore, useStore } from '../data/store.js';
 import { parseNumber, moneyInput, num, normalize, initials } from '../lib/format.js';
+import { supplierCity, cityTag } from '../lib/places.js';
 import { X, Check } from 'lucide';
 
 /* ---------- Ícones (dados do Lucide, renderizados aqui) ---------- */
@@ -358,7 +359,7 @@ export function SupplierField({ suppliers, value, onInput, onPick, inputRef, id,
   const [active, setActive] = useState(0);
   const q = normalize(value);
   const list = Object.values(suppliers)
-    .filter((s) => !q || normalize(s.name).includes(q))
+    .filter((s) => !q || normalize(s.name).includes(q) || normalize(supplierCity(s)).startsWith(q))
     .sort((a, b) => {
       const sa = normalize(a.name).startsWith(q) ? 0 : 1;
       const sb = normalize(b.name).startsWith(q) ? 0 : 1;
@@ -421,6 +422,7 @@ export function SupplierField({ suppliers, value, onInput, onPick, inputRef, id,
                 onClick={() => pick(s)}
               >
                 {s.name}
+                {cityTag(s) && <span class="combo__city">{cityTag(s)}</span>}
                 {exact && exact.id === s.id && <Icon i={Check} size={16} />}
               </button>
             </li>

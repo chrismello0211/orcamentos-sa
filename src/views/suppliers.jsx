@@ -7,6 +7,7 @@ import { money, cents, plural, waLink, telLink, safeUrl, hostOf, normalize, pct,
 import { imageToLogo, imageFromTransfer } from '../lib/image.js';
 import { qtyLabel, unitShort } from '../lib/units.js';
 import { storeCost, bestOption, qtyOf } from '../lib/analysis.js';
+import { supplierCity, cityFromAddress, dimensionOptions, sectorOptions } from '../lib/places.js';
 import { SupplierTerms } from './item-drawer.jsx';
 import { Plus, X, Trash2, ExternalLink, MessageCircle, Phone, Store, Truck, TriangleAlert, Mail, MapPin, ImagePlus, Search, BookUser, Tag } from 'lucide';
 
@@ -62,22 +63,35 @@ export function SuppliersView() {
   const { ui } = useBoard();
   const w = useWorkspace();
   const [query, setQuery] = useState('');
+  const [dim, setDim] = useState('');
   const [sector, setSector] = useState('');
+  const [onlySA, setOnlySA] = useState(false);
   const stats = useMemo(() => catalogStats(w.materialList, w.suppliers), [w.materialList, w.suppliers]);
-  const sectors = useMemo(() => {
+  const countBy = (list, key) => {
     const count = new Map();
-    for (const s of w.supplierList) if (s.sector) count.set(s.sector, (count.get(s.sector) || 0) + 1);
+    for (const s of list) if (s[key]) count.set(s[key], (count.get(s[key]) || 0) + 1);
     return [...count.entries()].sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'));
-  }, [w.supplierList]);
+  };
+  const dims = useMemo(() => countBy(w.supplierList, 'dimension'), [w.supplierList]);
+  // setores aparecem quando uma dimensão está escolhida
+  const sectors = useMemo(() => (dim ? countBy(w.supplierList.filter((s) => s.dimension === dim), 'sector') : []), [w.supplierList, dim]);
+  const saCount = w.supplierList.filter((s) => s.deliversSA).length;
   useEffect(() => {
+    if (dim && !dims.some(([k]) => k === dim)) setDim('');
     if (sector && !sectors.some(([k]) => k === sector)) setSector('');
-  }, [sectors]);
+  }, [dims, sectors]);
   const list = useMemo(() => {
     const q = normalize(query);
     return [...w.supplierList]
-      .filter((s) => (!sector || s.sector === sector) && (!q || normalize([s.name, s.sector, s.address, s.email, s.payment, s.notes].join(' ')).includes(q)))
+      .filter(
+        (s) =>
+          (!dim || s.dimension === dim) &&
+          (!sector || s.sector === sector) &&
+          (!onlySA || s.deliversSA) &&
+          (!q || normalize([s.name, supplierCity(s), s.dimension, s.sector, s.address, s.email, s.payment, s.notes].join(' ')).includes(q)),
+      )
       .sort((a, b) => (stats.get(b.id)?.priced || 0) - (stats.get(a.id)?.priced || 0) || a.name.localeCompare(b.name, 'pt-BR'));
-  }, [w.supplierList, stats, query, sector]);
+  }, [w.supplierList, stats, query, dim, sector, onlySA]);
   const noFreight = w.supplierList.filter((s) => !Number.isFinite(s.freight) && (stats.get(s.id)?.priced || 0) > 0);
 
   if (!w.supplierList.length) {
@@ -115,25 +129,59 @@ export function SuppliersView() {
         </button>
       </div>
 
-      {(w.supplierList.length > 4 || sectors.length > 0) && (
+      {(w.supplierList.length > 4 || dims.length > 0 || saCount > 0) && (
         <div class="toolbar">
           <label class="search">
             <Icon i={Search} size={17} />
-            <input type="search" placeholder="Buscar fornecedor" value={query} onInput={(e) => setQuery(e.currentTarget.value)} aria-label="Buscar fornecedor" />
+            <input type="search" placeholder="Buscar fornecedor ou cidade" value={query} onInput={(e) => setQuery(e.currentTarget.value)} aria-label="Buscar fornecedor ou cidade" />
             {query && (
               <button class="icon-btn icon-btn--sm" aria-label="Limpar busca" onClick={() => setQuery('')}>
                 <Icon i={X} size={15} />
               </button>
             )}
           </label>
-          {sectors.length > 0 && (
-            <div class="filters" role="group" aria-label="Filtrar por dimensão ou setor">
-              <button class={`fchip ${!sector ? 'is-on' : ''}`} aria-pressed={!sector} onClick={() => setSector('')}>
+          {(dims.length > 0 || saCount > 0) && (
+            <div class="filters" role="group" aria-label="Filtrar por dimensão">
+              <button
+                class={`fchip ${!dim && !onlySA ? 'is-on' : ''}`}
+                aria-pressed={!dim && !onlySA}
+                onClick={() => {
+                  setDim('');
+                  setSector('');
+                  setOnlySA(false);
+                }}
+              >
                 Todos
                 <span class="fchip__n">{w.supplierList.length}</span>
               </button>
+              {dims.map(([k, n]) => (
+                <button
+                  key={k}
+                  class={`fchip ${dim === k ? 'is-on' : ''}`}
+                  aria-pressed={dim === k}
+                  onClick={() => {
+                    setDim(dim === k ? '' : k);
+                    setSector('');
+                  }}
+                >
+                  {k}
+                  <span class="fchip__n">{n}</span>
+                </button>
+              ))}
+              {saCount > 0 && (
+                <button class={`fchip ${onlySA ? 'is-on' : ''}`} aria-pressed={onlySA} onClick={() => setOnlySA(!onlySA)}>
+                  <Icon i={Truck} size={14} />
+                  Entrega no SA
+                  <span class="fchip__n">{saCount}</span>
+                </button>
+              )}
+            </div>
+          )}
+          {sectors.length > 0 && (
+            <div class="filters filters--sub" role="group" aria-label={`Setores de ${dim}`}>
+              <span class="filters__label">Setor</span>
               {sectors.map(([k, n]) => (
-                <button key={k} class={`fchip ${sector === k ? 'is-on' : ''}`} aria-pressed={sector === k} onClick={() => setSector(sector === k ? '' : k)}>
+                <button key={k} class={`fchip fchip--sm ${sector === k ? 'is-on' : ''}`} aria-pressed={sector === k} onClick={() => setSector(sector === k ? '' : k)}>
                   {k}
                   <span class="fchip__n">{n}</span>
                 </button>
@@ -168,6 +216,7 @@ function SupplierCard({ s, st = { priced: 0, cheapest: 0, lastAt: 0 }, onOpen })
   const site = safeUrl(s.url);
   const mail = mailLink(s.email);
   const maps = mapsLink(s.address);
+  const city = supplierCity(s);
   const freight = !Number.isFinite(s.freight)
     ? null
     : s.freight === 0
@@ -195,15 +244,35 @@ function SupplierCard({ s, st = { priced: 0, cheapest: 0, lastAt: 0 }, onOpen })
           <button class="scard__name" onClick={onOpen}>
             {s.name}
           </button>
+          {city && (
+            <span class="scard__city" title="Cidade da loja">
+              <Icon i={MapPin} size={14} />
+              {city}
+            </span>
+          )}
           {site && (
             <a class="scard__site" href={site} target="_blank" rel="noopener noreferrer">
               {hostOf(site)}
             </a>
           )}
-          {s.sector && (
-            <span class="scard__sector" title={`Dimensão / setor: ${s.sector}`}>
-              <Icon i={Tag} size={13} />
-              <span>{s.sector}</span>
+          {(s.dimension || s.sector || s.deliversSA) && (
+            <span class="scard__tags">
+              {(s.dimension || s.sector) && (
+                <span class="scard__sector" title={[s.dimension && `Dimensão: ${s.dimension}`, s.sector && `Setor: ${s.sector}`].filter(Boolean).join('. ')}>
+                  <Icon i={Tag} size={13} />
+                  <span>
+                    {s.dimension}
+                    {s.dimension && s.sector && <span class="scard__sep" aria-hidden="true">›</span>}
+                    {s.sector}
+                  </span>
+                </span>
+              )}
+              {s.deliversSA && (
+                <span class="scard__sector scard__sa">
+                  <Icon i={Truck} size={13} />
+                  <span>Entrega no SA</span>
+                </span>
+              )}
             </span>
           )}
         </div>
@@ -408,7 +477,9 @@ function SupplierPanel({ s, d, close }) {
   const w = useWorkspace();
   const a = session.actions;
   const [showAll, setShowAll] = useState(false);
-  const sectorOptions = useMemo(() => [...new Set(w.supplierList.map((x) => x.sector).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'pt-BR')), [w.supplierList]);
+  const dimOpts = useMemo(() => dimensionOptions(w.supplierList), [w.supplierList]);
+  const secOpts = useMemo(() => sectorOptions(s.dimension, w.supplierList), [w.supplierList, s.dimension]);
+  const addrCity = cityFromAddress(s.address);
   const recent = useMemo(
     () =>
       w.materialList
@@ -473,14 +544,36 @@ function SupplierPanel({ s, d, close }) {
       <div class="drawer__body">
         <LogoEditor s={s} save={save} />
         <TextField id="sup-title" class="input--title" value={s.name} required maxLength={120} onSave={(v) => save({ name: v })} aria-label="Nome do fornecedor" />
-        <Field label="Dimensão / setor" htmlFor="sp-sector" hint="Use o mesmo nome para agrupar. No catálogo dá para filtrar por aqui.">
-          <TextField id="sp-sector" value={s.sector || ''} list="sector-list" placeholder="Ex.: Elétrica, Hidráulica, Escritório" maxLength={120} onSave={(v) => save({ sector: v })} />
-          <datalist id="sector-list">
-            {sectorOptions.map((x) => (
-              <option key={x} value={x} />
-            ))}
-          </datalist>
-        </Field>
+        <div class="grid2">
+          <Field label="Cidade" htmlFor="sp-city" hint={!s.city && addrCity ? `Sem preencher, vale a do endereço: ${addrCity}.` : 'Aparece ao lado do nome na hora de escolher a loja.'}>
+            <TextField id="sp-city" value={s.city || ''} placeholder={addrCity || 'Ex.: Olinda'} maxLength={120} onSave={(v) => save({ city: v })} />
+          </Field>
+          <div class="field">
+            <span class="field__label">Entrega no SA?</span>
+            <label class={`toggle ${s.deliversSA ? 'is-on' : ''}`}>
+              <input type="checkbox" checked={!!s.deliversSA} onChange={(e) => save({ deliversSA: e.currentTarget.checked })} />
+              <Icon i={Truck} size={16} />
+              Entrega no SA
+            </label>
+          </div>
+          {/* salvar os dois juntos grava o cadastro antigo (um campo só) já separado */}
+          <Field label="Dimensão" htmlFor="sp-dim" hint="Ex.: Estrutura. No catálogo dá para filtrar por aqui.">
+            <TextField id="sp-dim" value={s.dimension || ''} list="dim-list" placeholder="Ex.: Estrutura" maxLength={120} onSave={(v) => save({ dimension: v, sector: s.sector || '' })} />
+            <datalist id="dim-list">
+              {dimOpts.map((x) => (
+                <option key={x} value={x} />
+              ))}
+            </datalist>
+          </Field>
+          <Field label="Setor" htmlFor="sp-sector" hint={secOpts.length ? 'Toque no campo para ver os setores desta dimensão.' : 'Ex.: Telhas metálicas, Madeireiras, Vidros.'}>
+            <TextField id="sp-sector" value={s.sector || ''} list="sector-list" placeholder={secOpts[0]?.[0] ? `Ex.: ${secOpts[0][0]}` : 'Ex.: Telhas metálicas'} maxLength={120} onSave={(v) => save({ sector: v, dimension: s.dimension || '' })} />
+            <datalist id="sector-list">
+              {secOpts.map(([x, hint]) => (
+                <option key={x} value={x} label={hint || undefined} />
+              ))}
+            </datalist>
+          </Field>
+        </div>
 
         <h3 class="h3 section-title">Contato</h3>
         <div class="grid2">
