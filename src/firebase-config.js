@@ -13,4 +13,4 @@ export const firebaseConfig = {
 // Chave do site no reCAPTCHA Enterprise (pública, como as de cima). Com ela, o App Check
 // prova para o Firebase que os pedidos vêm deste site — é o que protege a leitura com IA
 // e os arquivos guardados. Vazia: leitura automática desligada (dá para digitar à mão).
-export const appCheckSiteKey = '';
+export const appCheckSiteKey = '6Lf7y0IuAAAAADPYwjpGoE9W0lDNPTeP8eZH25rf';
