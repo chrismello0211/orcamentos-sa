@@ -4,7 +4,7 @@ import { useBoard, useDerived } from '../ctx.js';
 import { Icon, NumberField, toast, confirmAction } from '../ui/kit.jsx';
 import { money, cents, plural, joinPt, dateStr } from '../lib/format.js';
 
-const freightText = (c) => (!c.freightKnown ? 'não informado' : c.freight === 0 ? 'grátis' : cents(c.freight));
+const freightText = (c) => (c.freightTBD ? 'a negociar' : !c.freightKnown ? 'não informado' : c.freight === 0 ? 'grátis' : cents(c.freight));
 
 /** De onde veio o frete quando não é o do cadastro da loja. */
 function freightSource(d, supplierId) {
@@ -122,7 +122,7 @@ export function WhereView() {
                 </span>
                 <span class="store-chip__meta">
                   {plural(st.count, 'item', 'itens')}, <span class="num">{cents(st.total)}</span>
-                  {st.freightKnown ? `, frete ${freightText(st)}${freightSource(d, st.supplierId)}` : ''}
+                  {st.freightKnown ? `, frete ${freightText(st)}${freightSource(d, st.supplierId)}` : st.freightTBD ? ', frete a negociar' : ''}
                 </span>
                 {!st.minOk && <span class="tag tag--bad">abaixo do mínimo</span>}
               </li>
@@ -166,7 +166,7 @@ export function WhereView() {
               {selected.unknownFreight > 0 && (
                 <li>
                   <Icon i={Info} size={16} />
-                  {plural(selected.unknownFreight, 'loja está', 'lojas estão')} sem frete informado. Preencha na aba Fornecedores para a conta ficar certa.
+                  {plural(selected.unknownFreight, 'loja ainda não tem', 'lojas ainda não têm')} valor de frete (não informado ou a negociar). A conta considera frete zero para elas.
                 </li>
               )}
               {!result.exact && (

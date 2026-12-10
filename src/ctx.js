@@ -116,7 +116,7 @@ export function withBudgetFreight(suppliers, freights) {
     const v = Number(f?.value);
     if (!s || !Number.isFinite(v) || v < 0) continue;
     out = out || { ...suppliers };
-    out[id] = { ...s, freight: v, freeShippingFrom: null, freightFrom: f.docId ? 'doc' : 'budget', freightDocId: f.docId || null, catalogFreight: s.freight ?? null };
+    out[id] = { ...s, freight: v, freightTBD: false, freeShippingFrom: null, freightFrom: f.docId ? 'doc' : 'budget', freightDocId: f.docId || null, catalogFreight: s.freight ?? null };
   }
   return out || suppliers;
 }

@@ -135,7 +135,7 @@ service cloud.firestore {
           && optStr('notes', 5000) && optStr('email', 200) && optStr('address', 500)
           && optStr('orderAdvance', 120) && optStr('bulk', 20) && optStr('logo', 200000)
           && optStr('sector', 120) && optStr('dimension', 120) && optStr('city', 120)
-          && optBool('deliversSA') && optStr('cnpj', 30) && optStr('contact', 120) && meta();
+          && optBool('deliversSA') && optBool('freightTBD') && optStr('cnpj', 30) && optStr('contact', 120) && meta();
       }
 
       match /presence/{id} {

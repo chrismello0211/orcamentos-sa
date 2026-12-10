@@ -144,6 +144,8 @@ export function storeCost(sub, supplier) {
     discountPct: t.discountPct,
     freight,
     freightKnown: t.freight != null || freeShipping,
+    // "a negociar": sem valor ainda; na conta entra como zero, como o não informado
+    freightTBD: t.freight == null && !freeShipping && !!supplier?.freightTBD,
     freeShipping,
     toFreeShipping: t.freeFrom != null && !freeShipping && t.freight ? t.freeFrom - sub : null,
     minOk,

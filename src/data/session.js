@@ -129,6 +129,7 @@ function cleanSupplier(d) {
   for (const k of ['address']) if (k in d) out[k] = str(d[k], 500);
   for (const k of ['leadTime', 'orderAdvance', 'sector', 'dimension', 'city']) if (k in d) out[k] = str(d[k], 120);
   if ('deliversSA' in d) out.deliversSA = !!d.deliversSA;
+  if ('freightTBD' in d) out.freightTBD = !!d.freightTBD;
   for (const k of ['payment']) if (k in d) out[k] = str(d[k], 300);
   for (const k of ['notes']) if (k in d) out[k] = str(d[k], 5000);
   if ('bulk' in d) out.bulk = BULK.includes(d.bulk) ? d.bulk : null;

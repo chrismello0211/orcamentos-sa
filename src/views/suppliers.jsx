@@ -92,7 +92,6 @@ export function SuppliersView() {
       )
       .sort((a, b) => (stats.get(b.id)?.priced || 0) - (stats.get(a.id)?.priced || 0) || a.name.localeCompare(b.name, 'pt-BR'));
   }, [w.supplierList, stats, query, dim, sector, onlySA]);
-  const noFreight = w.supplierList.filter((s) => !Number.isFinite(s.freight) && (stats.get(s.id)?.priced || 0) > 0);
 
   if (!w.supplierList.length) {
     return (
@@ -191,15 +190,6 @@ export function SuppliersView() {
         </div>
       )}
 
-      {noFreight.length > 0 && (
-        <p class="notice">
-          <Icon i={TriangleAlert} size={18} />
-          <span>
-            Falta o frete de {plural(noFreight.length, 'fornecedor', 'fornecedores')}: {noFreight.map((s) => s.name).join(', ')}. Sem ele, a sugestão de compra considera frete zero.
-          </span>
-        </p>
-      )}
-
       <div class="catalog">
         {list.map((s) => (
           <SupplierCard key={s.id} s={s} st={stats.get(s.id)} onOpen={() => ui.set({ supplierId: s.id })} />
@@ -218,7 +208,9 @@ function SupplierCard({ s, st = { priced: 0, cheapest: 0, lastAt: 0 }, onOpen })
   const maps = mapsLink(s.address);
   const city = supplierCity(s);
   const freight = !Number.isFinite(s.freight)
-    ? null
+    ? s.freightTBD
+      ? 'A negociar'
+      : null
     : s.freight === 0
       ? 'Grátis'
       : `${money(s.freight)}${Number.isFinite(s.freeShippingFrom) && s.freeShippingFrom > 0 ? `, grátis acima de ${money(s.freeShippingFrom)}` : ''}`;
@@ -413,66 +405,58 @@ function LogoEditor({ s, save }) {
 }
 
 export function SupplierDrawer() {
-  const { ui } = useBoard();
+  const { ui, session } = useBoard();
   const supplierId = useStore(ui, (s) => s.supplierId);
   const d = useDerived();
-  const supplier = supplierId && supplierId !== 'new' ? d.suppliers[supplierId] : null;
-  const open = supplierId === 'new' || !!supplier;
+  // Novo fornecedor: o cadastro inteiro já aberto; ele é criado quando ganha nome, com o que
+  // já tiver sido preenchido, e o painel continua o mesmo (sem perder o campo em que se está).
+  const [draft, setDraft] = useState(null);
+  const fromNew = useRef(null);
+  const isNew = supplierId === 'new';
+  useEffect(() => {
+    if (isNew) {
+      setDraft({ id: null, name: '' });
+      fromNew.current = null;
+    }
+  }, [isNew]);
+  const supplier = supplierId && !isNew ? d.suppliers[supplierId] : null;
+  const justCreated = !!supplierId && supplierId === fromNew.current;
+  const s = isNew ? draft : supplier || (justCreated ? draft : null);
+  const open = isNew || !!s;
   const close = () => ui.set({ supplierId: null });
   useEffect(() => {
-    if (supplierId && supplierId !== 'new' && !supplier && Object.keys(d.suppliers).length) close();
+    if (supplierId && !isNew && !supplier && !justCreated && Object.keys(d.suppliers).length) close();
   }, [supplierId, supplier]);
+  const dupOf = (name) => (name ? Object.values(d.suppliers).find((x) => normalize(x.name) === normalize(name)) : null);
+  const draftSave = (patch) => {
+    const next = { ...draft, ...patch };
+    setDraft(next);
+    const name = (next.name || '').trim();
+    if (!name || dupOf(name)) return;
+    const { id: _none, ...data } = next;
+    const id = session.actions.addSupplier({ ...data, name });
+    fromNew.current = id;
+    toast(`Fornecedor cadastrado (${name})`);
+    ui.set({ supplierId: id });
+  };
   return (
     <Drawer open={open} onClose={close} labelledBy="sup-title" class="drawer--supplier">
-      {supplierId === 'new' ? <NewSupplier close={close} /> : supplier && <SupplierPanel key={supplier.id} s={supplier} d={d} close={close} />}
+      {s && (
+        <SupplierPanel
+          key={isNew || justCreated ? 'new' : s.id}
+          s={s}
+          d={d}
+          close={close}
+          draftSave={isNew ? draftSave : null}
+          dup={isNew ? dupOf((draft?.name || '').trim()) : null}
+        />
+      )}
     </Drawer>
   );
 }
 
-function NewSupplier({ close }) {
-  const { session, ui } = useBoard();
-  const d = useDerived();
-  const [name, setName] = useState('');
-  const dup = Object.values(d.suppliers).find((s) => normalize(s.name) === normalize(name));
-  const submit = (e) => {
-    e.preventDefault();
-    if (!name.trim()) return;
-    if (dup) {
-      ui.set({ supplierId: dup.id });
-      return;
-    }
-    const id = session.actions.addSupplier({ name: name.trim() });
-    toast(`Fornecedor cadastrado (${name.trim()})`);
-    ui.set({ supplierId: id });
-  };
-  return (
-    <>
-      <header class="drawer__head">
-        <h2 id="sup-title" class="h2">
-          Novo fornecedor
-        </h2>
-        <button class="icon-btn" aria-label="Fechar" onClick={close}>
-          <Icon i={X} />
-        </button>
-      </header>
-      <form class="drawer__body" onSubmit={submit}>
-        <Field label="Nome da empresa" htmlFor="ns-name" hint={dup ? 'Essa empresa já está no catálogo. Continuar abre o cadastro dela.' : 'Depois você completa logotipo, contatos e condições.'}>
-          <input id="ns-name" class="input" data-autofocus value={name} maxLength={120} onInput={(e) => setName(e.currentTarget.value)} placeholder="Ex.: Leroy Merlin, Casa do Construtor" />
-        </Field>
-        <div class="form-actions">
-          <button type="button" class="btn btn--ghost" onClick={close}>
-            Cancelar
-          </button>
-          <button class="btn btn--primary" disabled={!name.trim()}>
-            {dup ? 'Abrir cadastro' : 'Cadastrar'}
-          </button>
-        </div>
-      </form>
-    </>
-  );
-}
-
-function SupplierPanel({ s, d, close }) {
+function SupplierPanel({ s, d, close, draftSave = null, dup = null }) {
+  const isNew = !!draftSave;
   const { session, ui } = useBoard();
   const w = useWorkspace();
   const a = session.actions;
@@ -493,7 +477,7 @@ function SupplierPanel({ s, d, close }) {
         .sort((x, y) => (y.p.at || 0) - (x.p.at || 0)),
     [w.materialList, w.suppliers, s.id],
   );
-  const save = (patch) => a.updateSupplier(s.id, patch);
+  const save = draftSave || ((patch) => a.updateSupplier(s.id, patch));
   const wa = waLink(s.phone);
   const tel = telLink(s.phone);
   const site = safeUrl(s.url);
@@ -535,7 +519,7 @@ function SupplierPanel({ s, d, close }) {
       <header class="drawer__head">
         <span class="drawer__kicker">
           <Icon i={Store} size={16} />
-          Fornecedor
+          {isNew ? 'Novo fornecedor' : 'Fornecedor'}
         </span>
         <button class="icon-btn" aria-label="Fechar" onClick={close}>
           <Icon i={X} />
@@ -543,7 +527,28 @@ function SupplierPanel({ s, d, close }) {
       </header>
       <div class="drawer__body">
         <LogoEditor s={s} save={save} />
-        <TextField id="sup-title" class="input--title" value={s.name} required maxLength={120} onSave={(v) => save({ name: v })} aria-label="Nome do fornecedor" />
+        <TextField
+          id="sup-title"
+          class="input--title"
+          value={s.name}
+          required
+          maxLength={120}
+          placeholder={isNew ? 'Nome da empresa' : undefined}
+          data-autofocus={isNew ? true : undefined}
+          onSave={(v) => save({ name: v })}
+          aria-label="Nome do fornecedor"
+        />
+        {isNew &&
+          (dup ? (
+            <p class="newsup-dup" role="alert">
+              Essa empresa já está no catálogo.
+              <button class="btn btn--sm" onClick={() => ui.set({ supplierId: dup.id })}>
+                Abrir o cadastro dela
+              </button>
+            </p>
+          ) : (
+            <p class="field__hint">Comece pelo nome: o cadastro é salvo assim que ele estiver preenchido.</p>
+          ))}
         <div class="grid2">
           <Field label="Cidade" htmlFor="sp-city" hint={!s.city && addrCity ? `Sem preencher, vale a do endereço: ${addrCity}.` : 'Aparece ao lado do nome na hora de escolher a loja.'}>
             <TextField id="sp-city" value={s.city || ''} placeholder={addrCity || 'Ex.: Olinda'} maxLength={120} onSave={(v) => save({ city: v })} />
@@ -653,8 +658,19 @@ function SupplierPanel({ s, d, close }) {
               ]}
             />
           </div>
-          <Field label="Frete" htmlFor="sp-freight" hint="Em branco se não souber; 0 se for grátis.">
-            <NumberField id="sp-freight" money prefix="R$" placeholder="—" value={s.freight} onSave={(v) => save({ freight: v })} />
+          <Field label="Frete" htmlFor="sp-freight" hint={s.freightTBD ? 'Quando acertarem o valor, é só digitar.' : 'Em branco se não souber; 0 se for grátis.'}>
+            <NumberField
+              id="sp-freight"
+              money
+              prefix="R$"
+              placeholder={s.freightTBD ? 'a negociar' : '—'}
+              value={s.freight}
+              onSave={(v) => save(v == null ? { freight: null } : { freight: v, freightTBD: false })}
+            />
+            <label class={`toggle toggle--sm ${s.freightTBD ? 'is-on' : ''}`}>
+              <input type="checkbox" checked={!!s.freightTBD} onChange={(e) => save(e.currentTarget.checked ? { freightTBD: true, freight: null } : { freightTBD: false })} />
+              A negociar
+            </label>
           </Field>
           <Field label="Frete grátis a partir de" htmlFor="sp-free">
             <NumberField id="sp-free" money prefix="R$" placeholder="—" value={s.freeShippingFrom} onSave={(v) => save({ freeShippingFrom: v })} />
@@ -670,7 +686,7 @@ function SupplierPanel({ s, d, close }) {
           <TextField id="sp-notes" multiline value={s.notes || ''} placeholder="Endereço, vendedor, horário…" maxLength={5000} onSave={(v) => save({ notes: v })} />
         </Field>
 
-        {d.budget && (
+        {d.budget && !isNew && (
         <section class="sup-quotes">
           <div class="quotes__head">
             <h3 class="h3">
@@ -713,7 +729,7 @@ function SupplierPanel({ s, d, close }) {
                     </>
                   )}
                   <dt>Frete</dt>
-                  <dd class="num">{!cost.freightKnown ? 'não informado' : cost.freight === 0 ? 'grátis' : cents(cost.freight)}</dd>
+                  <dd class="num">{cost.freightTBD ? 'a negociar' : !cost.freightKnown ? 'não informado' : cost.freight === 0 ? 'grátis' : cents(cost.freight)}</dd>
                   <dt class="costs__total">Total</dt>
                   <dd class="costs__total num">{cents(cost.total)}</dd>
                 </dl>
@@ -726,6 +742,7 @@ function SupplierPanel({ s, d, close }) {
         </section>
         )}
 
+        {!isNew && (
         <section class="sup-quotes">
           <div class="quotes__head">
             <h3 class="h3">
@@ -762,13 +779,16 @@ function SupplierPanel({ s, d, close }) {
             <p class="muted">Nenhum preço desta loja ainda. Os preços aparecem aqui conforme vocês cotam materiais nos orçamentos.</p>
           )}
         </section>
+        )}
       </div>
-      <footer class="drawer__foot">
-        <button class="btn btn--ghost btn--danger-text" onClick={remove}>
-          <Icon i={Trash2} size={17} />
-          Excluir fornecedor
-        </button>
-      </footer>
+      {!isNew && (
+        <footer class="drawer__foot">
+          <button class="btn btn--ghost btn--danger-text" onClick={remove}>
+            <Icon i={Trash2} size={17} />
+            Excluir fornecedor
+          </button>
+        </footer>
+      )}
     </>
   );
 }

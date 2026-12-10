@@ -221,7 +221,7 @@ export async function exportExcel(d, title) {
     const lines = [
       ['Produtos', cost.sub],
       ...(cost.discount ? [[`Desconto à vista (${suppliers[g.supplierId]?.discountPct}%)`, -cost.discount]] : []),
-      ['Frete', cost.freeShipping ? 0 : cost.freight, cost.freeShipping ? 'grátis' : cost.freightKnown ? null : 'não informado'],
+      ['Frete', cost.freeShipping ? 0 : cost.freight, cost.freeShipping ? 'grátis' : cost.freightKnown ? null : cost.freightTBD ? 'a negociar' : 'não informado'],
       ['Total da loja', cost.total],
     ];
     for (const [label, v, text] of lines) {
@@ -377,6 +377,7 @@ function catalogSheet(wb, sups) {
         x.getCell(c).numFmt = BRL;
       }
     });
+    if (!Number.isFinite(s.freight) && s.freightTBD) x.getCell(15).value = 'a negociar';
     if (Number.isFinite(s.discountPct)) x.getCell(18).value = s.discountPct;
     x.getCell(19).value = s.notes || '';
     const m = /^data:image\/(png|jpe?g|gif);base64,(.+)$/.exec(s.logo || '');

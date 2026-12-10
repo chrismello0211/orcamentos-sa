@@ -311,6 +311,7 @@ function ApprovedField({ item, d }) {
 export function SupplierTerms({ s, short = true }) {
   if (!s) return null;
   const parts = [];
+  if (!Number.isFinite(s.freight) && s.freightTBD) parts.push('Frete a negociar');
   if (Number.isFinite(s.freight)) {
     if (s.freight === 0) parts.push('Frete grátis');
     else parts.push(`Frete ${money(s.freight)}${Number.isFinite(s.freeShippingFrom) && s.freeShippingFrom > 0 ? `, grátis acima de ${money(s.freeShippingFrom)}` : ''}`);

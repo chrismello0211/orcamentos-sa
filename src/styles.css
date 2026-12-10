@@ -6233,3 +6233,18 @@ textarea.iline__desc:focus {
   min-width: 78px;
   justify-content: center;
 }
+.toggle--sm {
+  align-self: flex-start;
+  margin-top: 8px;
+  padding: 5px 12px;
+  font-size: 13.5px;
+}
+.newsup-dup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 4px;
+  color: var(--ink-2);
+  font-size: 14px;
+}
