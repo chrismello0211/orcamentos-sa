@@ -153,9 +153,11 @@ export function matchesSearch(item, q, suppliers, index) {
 }
 
 /** Explica um erro do Firebase em português simples. */
-export function explainError(err) {
+export function explainError(err, { opening = false } = {}) {
   const code = err?.code || '';
-  if (code.includes('permission-denied')) return 'O acesso foi negado. Confira se o link está completo.';
+  if (opening && code.includes('permission-denied')) return 'O acesso foi negado. Confira se o link está completo.';
+  if (code.includes('not-found')) return 'Outra pessoa excluiu isso enquanto você editava. A tela já foi atualizada.';
+  if (code.includes('permission-denied')) return 'O banco recusou a gravação. Recarregue a página e tente de novo; se continuar, avise quem cuida do app.';
   if (code.includes('unavailable') || code.includes('network')) return 'Parece que a internet caiu. Tente de novo em instantes.';
   if (code.includes('operation-not-allowed') || code.includes('admin-restricted')) return 'O login anônimo está desativado no Firebase.';
   if (code.includes('resource-exhausted') || code.includes('quota')) return 'O limite diário gratuito do banco foi atingido. Volta a funcionar amanhã.';

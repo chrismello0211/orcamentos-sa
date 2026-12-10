@@ -462,7 +462,7 @@ function BoardScreen({ route }) {
     );
   if (status === 'error')
     return (
-      <Problem title="Não deu para abrir o quadro" text={explainError(error)}>
+      <Problem title="Não deu para abrir o quadro" text={explainError(error, { opening: true })}>
         <button class="btn btn--primary" onClick={() => location.reload()}>
           <Icon i={RefreshCw} />
           Tentar de novo

@@ -63,25 +63,63 @@ export function firestoreBackend() {
     db = initializeFirestore(app, { localCache: memoryLocalCache(), ignoreUndefinedProperties: true });
   }
 
+  let signedOnce = false;
   const ready = new Promise((resolve, reject) => {
     let asked = false;
-    const stop = onAuthStateChanged(
+    onAuthStateChanged(
       auth,
       (user) => {
         if (user) {
+          signedOnce = true;
           resolve(user);
+          return;
+        }
+        // o login anônimo caiu no meio do uso (conta apagada, sessão perdida): entra de novo
+        if (signedOnce) {
+          signInAnonymously(auth).catch((err) => console.warn('[orçamentos] login de novo', err?.code || err));
           return;
         }
         if (asked) return;
         asked = true;
-        signInAnonymously(auth).catch((err) => {
-          stop();
-          reject(err);
-        });
+        signInAnonymously(auth).catch(reject);
       },
       reject,
     );
   });
+
+  // Recusa do banco: renova o login do aparelho e tenta mais uma vez. Se for uma edição de algo
+  // que outra pessoa excluiu, avisa isso em vez de "acesso negado".
+  const denied = (err) => String(err?.code || '').includes('permission-denied');
+  const renewAuth = async () => {
+    if (auth.currentUser) await auth.currentUser.getIdToken(true);
+    else await signInAnonymously(auth);
+  };
+  async function again(run, path) {
+    try {
+      return await run();
+    } catch (err) {
+      if (!denied(err)) throw err;
+      console.warn('[orçamentos] gravação recusada, renovando o login', path || '', err?.message || '');
+      try {
+        await renewAuth();
+      } catch {
+        throw err;
+      }
+      try {
+        return await run();
+      } catch (err2) {
+        if (denied(err2) && path) {
+          const snap = await getDoc(ref(path)).catch(() => null);
+          if (snap && !snap.exists()) {
+            const gone = new Error('documento excluído');
+            gone.code = 'not-found';
+            throw gone;
+          }
+        }
+        throw err2;
+      }
+    }
+  }
 
   const ref = (path) => doc(db, path);
 
@@ -171,14 +209,17 @@ export function firestoreBackend() {
         if (err?.code !== 'storage/object-not-found') throw err;
       }
     },
-    set: (path, data, merge) => setDoc(ref(path), data, merge ? { merge: true } : {}),
-    update: (path, data) => updateDoc(ref(path), data),
-    del: (path) => deleteDoc(ref(path)),
+    set: (path, data, merge) => again(() => setDoc(ref(path), data, merge ? { merge: true } : {})),
+    update: (path, data) => again(() => updateDoc(ref(path), data), path),
+    del: (path) => again(() => deleteDoc(ref(path))),
     async batch(ops) {
       for (let i = 0; i < ops.length; i += 450) {
-        const b = writeBatch(db);
-        ops.slice(i, i + 450).forEach((op) => toOps(b, op));
-        await b.commit();
+        const part = ops.slice(i, i + 450);
+        await again(() => {
+          const b = writeBatch(db);
+          part.forEach((op) => toOps(b, op));
+          return b.commit();
+        });
       }
     },
   };
