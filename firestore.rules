@@ -14,11 +14,13 @@ service cloud.firestore {
     function authed() { return request.auth != null; }
     function okBoard(boardId) { return boardId.size() >= 20 && boardId.size() <= 40; }
     function d() { return request.resource.data; }
-    function has(k) { return k in d() && d()[k] != null; }
-    function optStr(k, max) { return !has(k) || (d()[k] is string && d()[k].size() <= max); }
-    function optNum(k) { return !has(k) || d()[k] is number; }
-    function optBool(k) { return !has(k) || d()[k] is bool; }
-    function reqStr(k, max) { return has(k) && d()[k] is string && d()[k].size() > 0 && d()[k].size() <= max; }
+    // Cada conferência lê o campo uma vez só (let): as regras têm um teto de contas por gravação,
+    // e um fornecedor com quase tudo preenchido passava dele.
+    function has(k) { return request.resource.data.get(k, null) != null; }
+    function optStr(k, max) { let v = request.resource.data.get(k, null); return v == null || (v is string && v.size() <= max); }
+    function optNum(k) { let v = request.resource.data.get(k, null); return v == null || v is number; }
+    function optBool(k) { let v = request.resource.data.get(k, null); return v == null || v is bool; }
+    function reqStr(k, max) { let v = request.resource.data.get(k, null); return v is string && v.size() > 0 && v.size() <= max; }
     function meta() { return optStr('createdBy', 60) && optStr('updatedBy', 60); }
 
     // ----- senha do quadro -----
