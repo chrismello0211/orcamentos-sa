@@ -243,7 +243,7 @@ function StoreSum({ sum, bestSum, close, floating = false }) {
         {covered > 0 && <> | {freight}</>}
         {cost.discount > 0 && <> | desconto de {cost.discountPct}%</>}
       </span>
-      {covered > 0 && withExtras != null && <span class="storesum__meta">Com frete e desconto: <span class="num">{cents(withExtras)}</span></span>}
+      {covered > 0 && withExtras != null && <span class="storesum__meta">{cost.discount && cost.freight ? 'Com frete e desconto' : cost.freight ? 'Com frete' : 'Com desconto'}: <span class="num">{cents(withExtras)}</span></span>}
       {diff != null && diff > 0 && <span class="storesum__meta">{cents(diff)} a mais que o menor preço de cada um</span>}
     </div>
   );
