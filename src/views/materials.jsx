@@ -5,7 +5,7 @@ import { useStore } from '../data/store.js';
 import { Icon, toast, useMedia, Segmented, Dialog } from '../ui/kit.jsx';
 import { money, cents, normalize, parseNumber, num, plural, pct, moneyInput } from '../lib/format.js';
 import { qtyLabel, unitShort, cleanUnit, UNIT_SUGGESTIONS } from '../lib/units.js';
-import { bestOption, qtyOf, toCents, STATUS_LABEL, overApproved } from '../lib/analysis.js';
+import { bestOption, qtyOf, toCents, STATUS_LABEL, overApproved, storeCost } from '../lib/analysis.js';
 import { parseList, fromFree } from '../lib/paste.js';
 import { Search, Plus, ClipboardPaste, List, Grid3x3, Check, PackageCheck, StickyNote, X, Store, ArrowUpDown, FileUp, ListPlus, Lightbulb, FileScan } from 'lucide';
 import { openImport } from './import-doc.jsx';
@@ -51,6 +51,43 @@ export function MaterialsView() {
 
   const openItem = (id, focus = null) => ui.set({ itemId: id, itemFocus: focus });
 
+  // Loja em foco: clicar numa cotação soma o orçamento inteiro só naquela loja.
+  const [focusId, setFocusId] = useState(null);
+  const focusSup = focusId ? d.suppliers[focusId] : null;
+  const toggleFocus = (id) => setFocusId((cur) => (cur === id ? null : id));
+  useEffect(() => {
+    if (focusId && !focusSup) setFocusId(null);
+  }, [focusId, focusSup]);
+  useEffect(() => {
+    // sempre escutando (sem esperar o foco mudar), para o Esc logo depois do clique valer
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[aria-modal="true"]')) setFocusId(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  const storeSum = useMemo(() => {
+    if (!focusSup) return null;
+    let sub = 0;
+    let covered = 0;
+    for (const it of d.itemList) {
+      const o = (d.index.get(it.id) || []).find((x) => x.supplierId === focusSup.id);
+      if (!o || !o.valid) continue;
+      sub += Math.round(qtyOf(it) * toCents(o.price));
+      covered++;
+    }
+    return { s: focusSup, sub, covered, all: d.counts.all, cost: storeCost(sub, focusSup) };
+  }, [d, focusSup]);
+  const summaryRef = useRef(null);
+  const [summaryOut, setSummaryOut] = useState(false);
+  useEffect(() => {
+    const el = summaryRef.current;
+    if (!el || !focusId || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(([e]) => setSummaryOut(!e.isIntersecting));
+    io.observe(el);
+    return () => io.disconnect();
+  }, [focusId, d.itemList.length]);
+
   if (!d.itemList.length) return <EmptyMaterials />;
 
   const progress = d.counts.all ? d.readyCount / d.counts.all : 0;
@@ -58,7 +95,7 @@ export function MaterialsView() {
   return (
     <section class="view" aria-label="Materiais">
       <HowItWorks />
-      <div class="summary">
+      <div class="summary" ref={summaryRef}>
         <div class="summary__progress">
           <div class="meter" role="img" aria-label={`${d.readyCount} de ${d.counts.all} materiais com ${d.target} cotações ou mais`}>
             <span class="meter__fill" style={{ width: `${Math.round(progress * 100)}%` }} />
@@ -67,6 +104,9 @@ export function MaterialsView() {
             <strong>{d.readyCount}</strong> de {plural(d.counts.all, 'material', 'materiais')} {d.readyCount === 1 ? 'já tem' : 'já têm'} {d.target} cotações ou mais
           </p>
         </div>
+        {storeSum ? (
+          <StoreSum sum={storeSum} bestSum={d.bestSum} close={() => setFocusId(null)} />
+        ) : (
         <div class="summary__total">
           <span class="summary__label">Somando o menor preço de cada um</span>
           <strong class="num">{cents(d.bestSum)}</strong>
@@ -83,6 +123,7 @@ export function MaterialsView() {
           )}
           {d.withQuote < d.counts.all && <span class="summary__note">{plural(d.counts.all - d.withQuote, 'material', 'materiais')} ainda sem preço</span>}
         </div>
+        )}
       </div>
 
       <div class="toolbar">
@@ -143,7 +184,7 @@ export function MaterialsView() {
         <MapView rows={rows} d={d} flash={flash} openItem={openItem} />
       ) : (
         <div class="sheet">
-          <div class={`tbl ${d.approvedCount ? 'tbl--appr' : ''}`} role="table" aria-label="Materiais e cotações">
+          <div class={`tbl ${d.approvedCount ? 'tbl--appr' : ''} ${focusId ? 'has-focus' : ''}`} role="table" aria-label="Materiais e cotações">
             <div class="tbl__head" role="row">
               <span role="columnheader">Material</span>
               <span role="columnheader" class="r">Qtd</span>
@@ -159,14 +200,52 @@ export function MaterialsView() {
               </span>
             </div>
             {rows.map((it) => (
-              <ItemRow key={it.id} it={it} d={d} flash={!!flash[it.id]} openItem={openItem} />
+              <ItemRow key={it.id} it={it} d={d} flash={!!flash[it.id]} openItem={openItem} focusId={focusId} onFocusStore={toggleFocus} />
             ))}
             {!rows.length && <p class="tbl__empty">Nenhum material com esse filtro.</p>}
           </div>
           <QuickAdd />
         </div>
       )}
+      {storeSum && summaryOut && view !== 'map' && <StoreSum sum={storeSum} bestSum={d.bestSum} close={() => setFocusId(null)} floating />}
     </section>
+  );
+}
+
+/** Total do orçamento comprando tudo numa loja só (a que foi clicada). */
+function StoreSum({ sum, bestSum, close, floating = false }) {
+  const { s, sub, covered, all, cost } = sum;
+  const missing = all - covered;
+  const freight = cost.freeShipping
+    ? 'frete grátis'
+    : cost.freightTBD
+      ? 'frete a negociar'
+      : !cost.freightKnown
+        ? 'frete não informado'
+        : cost.freight
+          ? `+ frete ${cents(cost.freight)}`
+          : 'frete grátis';
+  const withExtras = cost.discount || cost.freight ? cost.total : null;
+  const diff = !missing && bestSum ? sub - bestSum : null;
+  return (
+    <div class={`storesum ${floating ? 'storesum--float' : 'summary__total'}`} role="status" aria-live="polite">
+      <span class="summary__label storesum__label">
+        Somando só {s.name}
+        {cityTag(s) && <span class="storesum__city"> ({cityTag(s)})</span>}
+        <button class="icon-btn icon-btn--sm storesum__close" onClick={close} aria-label="Voltar para o menor preço de cada um" title="Voltar para o menor preço de cada um">
+          <Icon i={X} size={15} />
+        </button>
+      </span>
+      <strong class="num">{cents(sub)}</strong>
+      <span class="storesum__meta">
+        {covered} de {plural(all, 'material', 'materiais')}
+        {missing > 0 && <span class="storesum__miss"> | {missing === 1 ? 'falta 1' : `faltam ${missing}`} nesta loja</span>}
+        {covered > 0 && <> | {freight}</>}
+        {cost.discount > 0 && <> | desconto de {cost.discountPct}%</>}
+      </span>
+      {covered > 0 && withExtras != null && <span class="storesum__meta">Com frete e desconto: <span class="num">{cents(withExtras)}</span></span>}
+      {diff != null && diff > 0 && <span class="storesum__meta">{cents(diff)} a mais que o menor preço de cada um</span>}
+    </div>
   );
 }
 
@@ -208,7 +287,7 @@ function HowItWorks() {
   );
 }
 
-function ItemRow({ it, d, flash, openItem }) {
+function ItemRow({ it, d, flash, openItem, focusId = null, onFocusStore }) {
   const opts = d.index.get(it.id) || [];
   const status = d.status.get(it.id);
   const best = bestOption(opts);
@@ -269,11 +348,12 @@ function ItemRow({ it, d, flash, openItem }) {
           return (
             <button
               key={o.supplierId}
-              class={`qchip ${isBest ? 'is-best' : ''} ${isChosen ? 'is-chosen' : ''} ${o.valid ? '' : 'is-off'} ${comp === 'auth' ? 'is-auth' : comp === 'tol' ? 'is-tol' : ''}`}
-              onClick={() => openItem(it.id)}
+              class={`qchip ${isBest ? 'is-best' : ''} ${isChosen ? 'is-chosen' : ''} ${o.valid ? '' : 'is-off'} ${comp === 'auth' ? 'is-auth' : comp === 'tol' ? 'is-tol' : ''} ${focusId === o.supplierId ? 'is-focus' : ''}`}
+              aria-pressed={focusId === o.supplierId}
+              onClick={() => onFocusStore?.(o.supplierId)}
               title={`${nameWithCity(s)}: ${money(o.price)} por ${unitShort(it.unit)}${o.quote.availability === 'out' ? ' (em falta)' : o.quote.availability === 'order' ? ' (sob encomenda)' : ''}${
                 comp === 'auth' ? `. Passa do aprovado + ${d.tolerance}%: precisa de autorização` : comp === 'tol' ? `. Acima do aprovado, dentro dos ${d.tolerance}%` : ''
-              }`}
+              }. ${focusId === o.supplierId ? 'Clique de novo para voltar ao menor preço de cada um' : 'Clique para somar o orçamento todo nesta loja'}`}
             >
               {isChosen && <Icon i={Check} size={14} stroke={2.4} />}
               <span class="qchip__name">{s?.name}</span>
