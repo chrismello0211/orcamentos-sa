@@ -66,6 +66,11 @@ export function useDerived() {
     const costSuppliers = withBudgetFreight(suppliers, budget?.freights);
     // REC: a compra toda (lojas escolhidas + o que falta escolher) contra o limite
     const purchase = rules.limitCents != null ? purchaseCheck(planFromDecisions({ items: itemList, suppliers: costSuppliers, index, tolerancePct: false }), rules.limitCents) : null;
+    // Orçamentos que vieram só com o valor total: ficam à parte, não entram em soma nenhuma
+    const lumpList = Object.entries(budget?.lumps || {})
+      .filter(([, l]) => l && typeof l === 'object' && suppliers[l.supplierId])
+      .map(([id, l]) => ({ id, ...l }))
+      .sort((a, b) => (a.amount ?? Infinity) - (b.amount ?? Infinity));
     const docList = Object.values(docs || {}).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     const categories = [...new Set(itemList.map((i) => i.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
     const knownNames = [...new Set([...itemList, ...quoteList, ...supplierList].flatMap((d) => [d.createdBy, d.updatedBy]).filter(Boolean))];
@@ -100,6 +105,7 @@ export function useDerived() {
       costSuppliers,
       docs: docs || {},
       docList,
+      lumpList,
     };
   }, [items, suppliers, quotes, board, budget, materials, docs]);
 }

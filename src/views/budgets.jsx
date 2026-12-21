@@ -9,7 +9,7 @@ import { exportExcel } from '../lib/export-lazy.js';
 import { tabHref, budgetHref } from '../routes.js';
 import { MaterialsView } from './materials.jsx';
 import { WhereView } from './where.jsx';
-import { Plus, Search, X, ArrowLeft, Ellipsis, ClipboardPaste, FileSpreadsheet, Copy, Trash2, FolderOpen, LoaderCircle, ShieldAlert, ListPlus, FileScan, Files } from 'lucide';
+import { Plus, Search, X, ArrowLeft, Ellipsis, ClipboardPaste, FileSpreadsheet, Copy, Trash2, FolderOpen, LoaderCircle, ShieldAlert, ListPlus, FileScan, Files, FileText } from 'lucide';
 import { openImport, useDocDrop, DropHint } from './import-doc.jsx';
 
 export const STATUS = {
@@ -430,6 +430,7 @@ function BudgetHeader({ budget, sub }) {
               ...(d.docList.length ? [{ label: `Documentos lidos (${d.docList.length})`, icon: Files, onClick: () => ui.set({ docs: true }) }] : []),
               { label: 'Colar lista de materiais', icon: ClipboardPaste, onClick: () => ui.set({ paste: true }) },
               { label: 'Adicionar da lista geral', icon: ListPlus, onClick: () => ui.set({ addToBudget: { mode: 'pick', budgetId: budget.id } }) },
+              { label: 'Lista em PDF para as lojas', icon: FileText, onClick: () => ui.set({ rfq: true }) },
               { label: 'Exportar este orçamento (Excel)', icon: FileSpreadsheet, onClick: exportNow },
               { label: 'Duplicar (só os materiais)', icon: Copy, onClick: () => ui.set({ newBudget: { mode: 'duplicate', fromId: budget.id } }) },
               '-',

@@ -1086,6 +1086,32 @@ export function openBoard({ backend, boardId, getMe, onError }) {
         .catch(fail('salvar o frete'));
     },
 
+    /**
+     * Orçamento que a loja mandou só com o valor total (sem preço por item).
+     * Fica guardado no orçamento para comparar, mas não entra em soma nenhuma.
+     */
+    saveLump(id, data) {
+      const B = active();
+      const lid = id || `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+      const amount = numOrNull(data.amount);
+      const rec = {
+        supplierId: str(data.supplierId, 64),
+        amount: amount == null ? null : Math.round(amount * 100) / 100,
+        freight: data.freight === 'incl' || data.freight === 'excl' ? data.freight : null,
+        note: str(data.note, 500),
+        by: str(getMe()?.name, 60),
+        at: Date.now(),
+      };
+      backend.update(bpath(B), { [`lumps.${lid}`]: rec, ...meta(false) }).catch(fail('salvar o valor total'));
+      return lid;
+    },
+    removeLump(id) {
+      const B = active();
+      const old = store.get().budgets[B]?.lumps?.[id];
+      backend.update(bpath(B), { [`lumps.${id}`]: backend.delField(), ...meta(false) }).catch(fail('excluir o valor total'));
+      return () => old && backend.update(bpath(B), { [`lumps.${id}`]: old, ...meta(false) }).catch(fail('desfazer'));
+    },
+
     /* ----- fornecedores ----- */
     addSupplier(data) {
       const id = backend.newId(`${base}/suppliers`);

@@ -20,6 +20,7 @@ import { SupName } from '../ui/supname.jsx';
 import { ApprovalNote } from './materials.jsx';
 import { exportExcel } from '../lib/export-lazy.js';
 import { budgetHref } from '../routes.js';
+import { LumpStrip } from './lumps.jsx';
 import { Check, FileSpreadsheet, Printer, TriangleAlert, Store, PackageCheck, Info, Copy, ShieldAlert } from 'lucide';
 
 export function WhereView() {
@@ -91,6 +92,7 @@ export function WhereView() {
 
   return (
     <section class="view where" aria-label="Onde comprar">
+      {d.lumpList.length > 0 && <LumpStrip d={d} />}
       <div class="where__top">
         <div class="suggest">
           <p class="suggest__kicker">{isRec ? 'Sugestão' : `Combinação com ${plural(selected.used, 'loja', 'lojas')}`}</p>

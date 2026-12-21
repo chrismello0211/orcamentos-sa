@@ -12,6 +12,7 @@ import { openImport } from './import-doc.jsx';
 import { nameWithCity, cityTag } from '../lib/places.js';
 import { SupName } from '../ui/supname.jsx';
 import { fileToText } from '../lib/import.js';
+import { LumpStrip } from './lumps.jsx';
 
 const FILTERS = [
   ['all', 'Todos'],
@@ -125,6 +126,7 @@ export function MaterialsView() {
         </div>
         )}
       </div>
+      <LumpStrip d={d} />
 
       <div class="toolbar">
         <label class="search">

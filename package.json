@@ -13,6 +13,7 @@
     "@fontsource-variable/onest": "^5.3.2",
     "exceljs": "^4.4.0",
     "firebase": "^13.4.0",
+    "jspdf": "^4.2.1",
     "lucide": "^1.88.0",
     "preact": "^11.3.0"
   },

@@ -101,7 +101,7 @@ service cloud.firestore {
         allow create, update: if canUse(boardId) && d().size() <= 30
           && reqStr('name', 160) && optStr('status', 20) && optStr('notes', 2000)
           && optStr('owner', 60) && optStr('site', 10)
-          && (!has('freights') || d().freights is map) && meta();
+          && (!has('freights') || d().freights is map) && (!has('lumps') || d().lumps is map) && meta();
 
         match /items/{id} {
           allow read, delete: if canUse(boardId);

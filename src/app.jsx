@@ -12,6 +12,7 @@ import { SuppliersView, SupplierDrawer } from './views/suppliers.jsx';
 import { BudgetsView, BudgetScreen, NewBudgetDialog } from './views/budgets.jsx';
 import { GeneralView, MaterialDrawer, AddToBudgetDialog } from './views/general.jsx';
 import { ImportDocHost, DocsDialog } from './views/import-doc.jsx';
+import { RfqDialog } from './views/rfq.jsx';
 import { exportExcel, exportGeneral } from './lib/export-lazy.js';
 import { tabHref, budgetHref } from './routes.js';
 import { LockScreen, PasswordDialog, PasswordInput } from './views/lock.jsx';
@@ -19,7 +20,7 @@ import { myBoards } from './lib/myboards.js';
 import { InstallDialog, startInstall } from './views/install.jsx';
 import { isStandalone, setBoardManifest } from './lib/pwa.js';
 import { watchForUpdates, setFlush, safeReload, freshReload } from './lib/update.js';
-import { Share2, Ellipsis, FileSpreadsheet, ClipboardPaste, UserPen, Copy, MessageCircle, CloudOff, Check, LoaderCircle, Tag, RefreshCw, Lock, KeyRound, Sparkles, Download, Link2, LayoutGrid, LogOut, Plus, X, ShieldCheck, ArrowLeft } from 'lucide';
+import { Share2, FileText, Ellipsis, FileSpreadsheet, ClipboardPaste, UserPen, Copy, MessageCircle, CloudOff, Check, LoaderCircle, Tag, RefreshCw, Lock, KeyRound, Sparkles, Download, Link2, LayoutGrid, LogOut, Plus, X, ShieldCheck, ArrowLeft } from 'lucide';
 
 const TABS = [
   ['orcamentos', 'Orçamentos'],
@@ -490,6 +491,7 @@ function BoardScreen({ route }) {
         <ImportDocHost />
         <DocsDialog />
         <ShareDialog />
+        <RfqDialog />
         <PasswordDialog />
         <InstallDialog />
         <NameDialog open={!me} />
@@ -825,6 +827,18 @@ function ShareDialog() {
         <Icon i={MessageCircle} size={17} />
         Enviar pelo WhatsApp
       </a>
+      {inBudget && (
+        <div class="share-rfq">
+          <div>
+            <strong>Para as lojas</strong>
+            <p class="muted">A lista de materiais de “{inBudget.name}” em PDF, para pedir orçamento. Sem link e sem acesso ao quadro.</p>
+          </div>
+          <button class="btn" onClick={() => ui.set({ share: false, rfq: true })}>
+            <Icon i={FileText} size={17} />
+            Lista em PDF para as lojas
+          </button>
+        </div>
+      )}
       <p class="field__hint share-tip">No celular, abra o link e use “Adicionar à tela inicial” para ter um atalho como se fosse um app.</p>
     </Dialog>
   );

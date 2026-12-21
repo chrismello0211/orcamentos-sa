@@ -27,7 +27,7 @@ const result = await esbuild.build({
   jsx: 'automatic',
   jsxImportSource: 'preact',
   loader: { '.woff2': 'file' },
-  alias: { re2js: './src/stubs/re2js.js' },
+  alias: { re2js: './src/stubs/re2js.js', html2canvas: './src/stubs/no-pdf-extras.js', canvg: './src/stubs/no-pdf-extras.js', dompurify: './src/stubs/no-pdf-extras.js' },
   define: { 'process.env.NODE_ENV': '"production"', __BUILD__: JSON.stringify(BUILD) },
   metafile: true,
   legalComments: 'none',
@@ -54,7 +54,7 @@ await fs.writeFile(`${OUT}/version.json`, JSON.stringify({ build: BUILD }));
 
 // service worker: abre sem internet e instala como app; lista o que já fica guardado
 // o gerador de Excel (grande) entra no cache só quando alguém usa
-const isExcel = (o) => Object.keys(result.metafile.outputs[o].inputs || {}).some((i) => i.includes('node_modules/exceljs'));
+const isExcel = (o) => Object.keys(result.metafile.outputs[o].inputs || {}).some((i) => /node_modules\/(exceljs|jspdf|fflate)/.test(i));
 const precache = ['./', 'manifest.webmanifest', 'favicon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'].concat(
   outputs.filter((o) => /\.(js|css|woff2)$/.test(o) && !isExcel(o)).map(rel),
 );
