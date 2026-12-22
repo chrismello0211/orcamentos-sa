@@ -34,7 +34,7 @@ function download(file) {
 }
 
 export function RfqDialog() {
-  const { ui } = useBoard();
+  const { ui, me } = useBoard();
   const open = useStore(ui, (s) => s.rfq);
   const d = useDerived();
   const close = () => ui.set({ rfq: false });
@@ -62,7 +62,7 @@ export function RfqDialog() {
     loadPdf()
       .then((mod) => {
         if (!mod || !alive) return;
-        const blob = mod.buildRfqPdf(items, { title });
+        const blob = mod.buildRfqPdf(items, { title, by: me?.name || '' });
         setFile(new File([blob], mod.rfqFileName(title), { type: 'application/pdf' }));
       })
       .catch((err) => {
@@ -72,7 +72,7 @@ export function RfqDialog() {
     return () => {
       alive = false;
     };
-  }, [open, items, title]);
+  }, [open, items, title, me?.name]);
 
   if (!open) return null;
   const canShare = !!(file && navigator.canShare?.({ files: [file] }));

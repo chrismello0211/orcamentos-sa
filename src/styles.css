@@ -4476,10 +4476,41 @@ body {
 }
 @media print {
   .print-head {
-    display: block;
-    margin: 0 0 6px;
-    font-size: 10pt;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0 0 14px;
+    padding-bottom: 10px;
+    border-bottom: 1.5pt solid var(--ink);
+  }
+  .print-head strong {
+    font-size: 17pt;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+  }
+  .print-head span {
+    font-size: 9.5pt;
     color: var(--ink-3);
+  }
+  /* botões não vão para o papel; os valores totais vão depois do plano */
+  .where .btn,
+  .where .icon-btn,
+  .lumps__add {
+    display: none !important;
+  }
+  .where {
+    display: flex;
+    flex-direction: column;
+  }
+  .where > .lumps {
+    order: 2;
+    margin-top: 18px;
+  }
+  .lump {
+    break-inside: avoid;
+  }
+  .pgroup__count {
+    white-space: nowrap;
   }
   @page {
     margin: 14mm;
@@ -6542,4 +6573,11 @@ h3,
     grid-template-columns: minmax(0, 1fr) auto auto auto;
     grid-template-areas: 'name name qty appr' 'quotes quotes quotes quotes' 'best decision decision decision';
   }
+}
+
+.pgroup__count {
+  white-space: nowrap;
+}
+.pgroup__name {
+  text-align: left;
 }

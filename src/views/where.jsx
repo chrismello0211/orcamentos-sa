@@ -243,12 +243,13 @@ function RecBox({ plan, d }) {
   const p = d.purchase;
   const limit = d.rules.recLimit;
   const copy = async () => {
-    const lines = plan.groups.map((g) => `• ${nameWithCity(d.suppliers[g.supplierId])}: ${plural(g.rows.length, 'item', 'itens')}, ${cents(g.total)}${g.freight ? ` (frete ${cents(g.freight)})` : ''}`);
+    const lines = plan.groups.map((g) => `• ${nameWithCity(d.suppliers[g.supplierId])}: ${plural(g.rows.length, 'item', 'itens')}, ${cents(g.total)}${g.freight ? ` (com frete de ${cents(g.freight)})` : ''}`);
+    const excess = p.projected - Math.round(limit * 100);
     const text = [
       `Pedido de aprovação (REC): ${d.budget?.name || d.board?.title || 'Orçamento'} (${dateStr(Date.now())})`,
-      `Compra total: ${cents(p.projected)} (limite ${money(limit)})`,
-      ...(lines.length ? ['Lojas escolhidas:', ...lines] : []),
-      ...(p.pending > 0 ? [`Ainda sem loja: ${plural(plan.undecided.length, 'material', 'materiais')}, ${cents(p.pending)} pelo menor preço.`] : []),
+      `Compra total: ${cents(p.projected)}. Limite: ${money(limit)}${excess > 0 ? `; passa em ${cents(excess)}` : ''}.`,
+      ...(lines.length ? ['', 'Lojas escolhidas:', ...lines] : []),
+      ...(p.pending > 0 ? ['', `Ainda sem loja: ${plural(plan.undecided.length, 'material', 'materiais')}, ${cents(p.pending)} pelo menor preço.`] : []),
     ].join('\n');
     try {
       await navigator.clipboard.writeText(text);
@@ -302,17 +303,20 @@ function AuthBox({ plan, d }) {
   const { ui } = useBoard();
   const name = (id) => nameWithCity(d.suppliers[id]) || 'Loja';
   const copy = async () => {
-    const lines = plan.needAuth.map(
-      (r) =>
-        `• ${r.item.name} (${qtyLabel(qtyOf(r.item), r.item.unit)}): aprovado ${cents(r.approval.total)}; cotado ${cents(r.line)} (+${Math.round(r.over * 100)}%), loja ${name(r.supplierId)}`,
-    );
+    const lines = plan.needAuth.flatMap((r) => [
+      `• ${r.item.name} (${qtyLabel(qtyOf(r.item), r.item.unit)})`,
+      `   Aprovado ${cents(r.approval.total)}; cotado ${cents(r.line)} (+${Math.round(r.over * 100)}%)`,
+      `   Loja: ${name(r.supplierId)}`,
+    ]);
     const apr = plan.needAuth.reduce((s, r) => s + r.approval.total, 0);
     const got = plan.needAuth.reduce((s, r) => s + r.line, 0);
     const text = [
       `Pedido de autorização: ${d.budget?.name || d.board?.title || 'Orçamento'} (${dateStr(Date.now())})`,
-      `Itens acima do valor aprovado + ${d.tolerance}%:`,
+      `${plan.needAuth.length === 1 ? 'Material acima' : 'Materiais acima'} do valor aprovado + ${d.tolerance}%:`,
+      '',
       ...lines,
-      `Total desses itens: aprovado ${cents(apr)}; cotado ${cents(got)}.`,
+      '',
+      `Total: aprovado ${cents(apr)}; cotado ${cents(got)} (${cents(got - apr)} a mais).`,
     ].join('\n');
     try {
       await navigator.clipboard.writeText(text);
@@ -389,9 +393,12 @@ function Plan({ plan, d }) {
 
   return (
     <section class="plan" id="plano" aria-labelledby="plan-title">
-      <p class="print-head">
-        {d.budget?.name || d.board?.title || 'Orçamentos'}: plano de compra de {dateStr(Date.now())}
-      </p>
+      <div class="print-head" aria-hidden="true">
+        <strong>{d.budget?.name || d.board?.title || 'Orçamentos'}</strong>
+        <span>
+          {d.board?.title && d.budget ? `${d.board.title}, ` : ''}orçamento do {d.site}. Impresso em {dateStr(Date.now())}.
+        </span>
+      </div>
       <div class="plan__head">
         <div>
           <h2 id="plan-title" class="h2">
@@ -443,7 +450,7 @@ function Plan({ plan, d }) {
             <button class="pgroup__name" onClick={() => ui.set({ supplierId: g.supplierId })}>
               <SupName s={d.suppliers[g.supplierId]} sa={d.site === 'SA'} />
             </button>
-            <span class="muted">{plural(g.rows.length, 'item', 'itens')}</span>
+            <span class="muted pgroup__count">{plural(g.rows.length, 'item', 'itens')}</span>
             <strong class="pgroup__total num">{cents(g.total)}</strong>
           </header>
           <div class="pgroup__rows">
