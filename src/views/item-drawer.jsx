@@ -178,8 +178,8 @@ function ItemPanel({ item, d, close }) {
                             <ApprovalNote ap={d.approvals.get(item.id)} item={item} price={o.price} compliance={o.compliance} />
                           )}
                           {diff != null && diff > 0 && (
-                            <span class="qcard__diff">
-                              +{money(diff)} ({pct(diff / best.price)})
+                            <span class="qcard__diff" title={`${money(diff)} a mais por unidade que o menor preço`}>
+                              {pct(diff / best.price)} acima do menor
                             </span>
                           )}
                           <SupplierTerms s={s} />

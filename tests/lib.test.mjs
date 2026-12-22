@@ -132,6 +132,27 @@ test('optimize respects extra cost per store & min order', () => {
   assert.ok(!r3.recommended.stores.some((s) => s.supplierId === 'T'));
 });
 
+test('optimize counts the cash discount when choosing between stores', () => {
+  // A: R$ 10,00 com 10% à vista (sai R$ 9,00); B: R$ 9,50 sem desconto. Os dois têm itens que só eles vendem.
+  const items = [
+    { id: 'x', name: 'X', qty: 100 },
+    { id: 'onlyA', name: 'Só A', qty: 1 },
+    { id: 'onlyB', name: 'Só B', qty: 1 },
+  ];
+  const suppliers = { A: { name: 'A', freight: 0, discountPct: 10 }, B: { name: 'B', freight: 0 } };
+  const quotes = [
+    { itemId: 'x', supplierId: 'A', price: 10 },
+    { itemId: 'x', supplierId: 'B', price: 9.5 },
+    { itemId: 'onlyA', supplierId: 'A', price: 20 },
+    { itemId: 'onlyB', supplierId: 'B', price: 20 },
+  ];
+  const index = buildIndex(items, suppliers, quotes);
+  const r = optimize({ items, suppliers, index });
+  assert.equal(r.recommended.assignment.x, 'A');
+  // A: (1000 + 20) - 10% = 918; B: 20 -> 938
+  assert.equal(r.recommended.total, 93800);
+});
+
 test('greedy path for many suppliers', () => {
   const items = Array.from({ length: 30 }, (_, i) => ({ id: `i${i}`, name: `Item ${i}`, qty: 1 }));
   const suppliers = {};

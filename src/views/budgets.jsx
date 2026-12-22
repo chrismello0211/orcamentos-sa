@@ -232,7 +232,7 @@ function BudgetCard({ b, href, board }) {
           <>
             <p class="bcard__line">
               {plural(s.items, 'material', 'materiais')}, {s.ready} com 2 cotações ou mais, {s.decided} com loja escolhida
-              {s.bought ? `, ${s.bought} comprados` : ''}
+              {s.bought ? `, ${s.bought} ${s.bought === 1 ? 'comprado' : 'comprados'}` : ''}
             </p>
             <div class="bcard__meter" aria-hidden="true">
               <span style={{ width: `${Math.round(progress * 100)}%` }} />

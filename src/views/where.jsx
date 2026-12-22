@@ -413,7 +413,7 @@ function Plan({ plan, d }) {
           <strong class="num">{cents(plan.total)}</strong>
           {plan.withApprovalCount > 0 && (
             <span class={`plan__appr ${plan.approvedLines > plan.approvedTotal ? 'is-over' : ''}`}>
-              {plan.withApprovalCount === plan.decidedCount ? 'Aprovado' : `Aprovado (${plan.withApprovalCount} itens)`}: <span class="num">{cents(plan.approvedTotal)}</span>
+              {plan.withApprovalCount === plan.decidedCount ? 'Aprovado' : `Aprovado (${plural(plan.withApprovalCount, 'item', 'itens')})`}: <span class="num">{cents(plan.approvedTotal)}</span>
             </span>
           )}
           {d.purchase && (

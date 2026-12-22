@@ -665,7 +665,7 @@ function Header() {
         <div class="top__end">
           <Presence />
           <SyncBadge />
-          <button class="btn btn--sm top__share" onClick={() => ui.set({ share: true })}>
+          <button class="btn btn--sm top__share" onClick={() => ui.set({ share: true })} aria-label="Compartilhar" title="Compartilhar">
             <Icon i={Share2} size={17} />
             <span class="hide-sm">Compartilhar</span>
           </button>
@@ -827,6 +827,7 @@ function ShareDialog() {
         <Icon i={MessageCircle} size={17} />
         Enviar pelo WhatsApp
       </a>
+      <p class="field__hint share-tip">No celular, abra o link e use “Adicionar à tela inicial” para ter um atalho como se fosse um app.</p>
       {inBudget && (
         <div class="share-rfq">
           <div>
@@ -839,7 +840,6 @@ function ShareDialog() {
           </button>
         </div>
       )}
-      <p class="field__hint share-tip">No celular, abra o link e use “Adicionar à tela inicial” para ter um atalho como se fosse um app.</p>
     </Dialog>
   );
 }

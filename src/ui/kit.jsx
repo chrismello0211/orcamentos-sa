@@ -145,9 +145,9 @@ export function Drawer({ open, onClose, labelledBy, children, class: cls = '' })
   return (
     <div class="drawer-layer">
       <div class="drawer-backdrop" onClick={onClose} />
-      <aside ref={panel} class={`drawer ${cls}`} role="dialog" aria-modal="true" aria-labelledby={labelledBy} tabIndex={-1}>
+      <div ref={panel} class={`drawer ${cls}`} role="dialog" aria-modal="true" aria-labelledby={labelledBy} tabIndex={-1}>
         {children}
-      </aside>
+      </div>
     </div>
   );
 }

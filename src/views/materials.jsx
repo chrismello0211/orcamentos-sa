@@ -299,7 +299,7 @@ function ItemRow({ it, d, flash, openItem, focusId = null, onFocusStore }) {
   const ap = d.approvals.get(it.id);
   return (
     <div
-      class={`row st-${status} ${flash ? 'is-flash' : ''}`}
+      class={`row st-${status} ${flash ? 'is-flash' : ''} ${ap ? '' : 'no-appr'}`}
       role="row"
       onClick={(e) => {
         if (!e.target.closest('button, a, input')) openItem(it.id);

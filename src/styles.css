@@ -23,7 +23,7 @@
   --sheet-2: #f9fafc;
   --ink: #18213a;
   --ink-2: #47506a;
-  --ink-3: #737b92;
+  --ink-3: #636b82; /* 4,5:1 ou mais sobre o fundo cinza da página */
   --line: #dce1ea;
   --line-2: #ebeef4;
   --pen: #2b45c8;
@@ -1684,8 +1684,8 @@ th.map__foot {
   white-space: nowrap;
 }
 .qcard__diff {
-  color: var(--warn);
-  font-weight: 600;
+  color: var(--ink-3);
+  font-weight: 500;
 }
 .qcard__notes {
   margin: 6px 0 0;
@@ -6474,11 +6474,72 @@ textarea.iline__desc:focus {
     flex-wrap: wrap;
     justify-content: flex-start;
   }
-  .bhead__tools .status-select {
-    flex: 1 1 auto;
-    min-width: 0;
+}
+
+/* ---------- polimento (auditoria de dezembro) ---------- */
+/* textos sem palavra sozinha na última linha; títulos equilibrados */
+p,
+.field__hint,
+.dialog__text,
+.view__lede,
+.empty__text,
+li {
+  text-wrap: pretty;
+}
+h1,
+h2,
+h3,
+.h2,
+.h3,
+.empty__title,
+.dialog__title {
+  text-wrap: balance;
+}
+/* nome da loja nas cotações: usa o espaço que houver antes de cortar com "…" */
+.qchip__name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 190px;
+}
+.qchip__city {
+  flex: none;
+}
+.qchip__price {
+  flex: none;
+}
+/* seletor de loja do plano: corta com "…" em vez de deixar um traço solto */
+.plan__select {
+  text-overflow: ellipsis;
+}
+@media (max-width: 760px) {
+  .qchip__name {
+    max-width: none;
   }
-  .bhead__tools .status-select .select {
-    width: 100%;
+  /* sem valor aprovado, o celular não mostra a linha "Aprovado —" */
+  .tbl--appr .row.no-appr .cell--appr {
+    display: none;
+  }
+}
+/* Cartões (celular e tablet): a loja escolhida, embaixo, não define mais a largura da coluna da
+   quantidade. Antes ela apertava o nome do material numa coluna estreita. */
+@media (max-width: 760px) {
+  .row,
+  .tbl--appr .row.no-appr {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: 'name name qty' 'quotes quotes quotes' 'best decision decision';
+  }
+  .tbl--appr .row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: 'name name qty' 'appr appr appr' 'quotes quotes quotes' 'best decision decision';
+  }
+}
+@media (min-width: 761px) and (max-width: 1100px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: 'name name qty' 'quotes quotes quotes' 'best decision decision';
+  }
+  .tbl--appr .row {
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    grid-template-areas: 'name name qty appr' 'quotes quotes quotes quotes' 'best decision decision decision';
   }
 }

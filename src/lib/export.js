@@ -337,6 +337,34 @@ export async function exportExcel(d, title) {
   }
   if (qr > 2) wq.autoFilter = { from: { row: 1, column: 1 }, to: { row: qr - 1, column: 11 } };
 
+  /* ---------- 4. Orçamentos que vieram só com o valor total (não entram nas somas) ---------- */
+  const lumps = d.lumpList || [];
+  if (lumps.length) {
+    const wt = wb.addWorksheet('Só valor total');
+    headerRow(wt, ['Loja', 'Cidade', 'Valor total', 'Frete', 'Observação', 'Registrado por', 'Em'], 1);
+    [30, 18, 15, 18, 40, 16, 18].forEach((w, i) => (wt.getColumn(i + 1).width = w));
+    lumps.forEach((l, i) => {
+      const x = wt.getRow(i + 2);
+      const s = d.suppliers[l.supplierId];
+      x.getCell(1).value = s?.name || '';
+      x.getCell(2).value = s ? supplierCity(s) : '';
+      if (Number.isFinite(l.amount)) {
+        x.getCell(3).value = l.amount;
+        x.getCell(3).numFmt = BRL;
+      }
+      x.getCell(4).value = l.freight === 'incl' ? 'Incluso' : l.freight === 'excl' ? 'À parte' : 'Não informado';
+      x.getCell(5).value = l.note || '';
+      x.getCell(6).value = l.by || '';
+      if (l.at) {
+        x.getCell(7).value = localDate(l.at);
+        x.getCell(7).numFmt = 'dd/mm/yyyy hh:mm';
+      }
+    });
+    const n = wt.getRow(lumps.length + 3);
+    n.getCell(1).value = 'A loja mandou só o total do pedido, sem o preço de cada material. Esses valores não entram nas somas das outras abas.';
+    n.getCell(1).font = { italic: true, size: 10, color: { argb: MUTED } };
+  }
+
   catalogSheet(wb, sups);
 
   await download(wb, title);

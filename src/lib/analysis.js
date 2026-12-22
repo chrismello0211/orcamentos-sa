@@ -185,10 +185,15 @@ export function optimize({ items, suppliers, index, extraOrderCost = 0 }) {
   if (!n) return { ...base, cheapest: null, recommended: null, perK: [], singles: new Map() };
 
   const bitOf = new Map(sids.map((s, i) => [s, i]));
+  // Dentro de um conjunto de lojas, cada material vai para a mais barata já com o desconto à vista
+  // dela (R$ 10,00 com 10% sai mais barato que R$ 9,50 sem desconto).
+  const offOf = (sid) => termsOf(suppliers[sid]).discountPct;
   const rows = rowsSrc.map((r) => ({
     id: r.item.id,
     qty: qtyOf(r.item),
-    opts: r.opts.map((o) => ({ b: bitOf.get(o.supplierId), cents: toCents(o.price) })),
+    opts: r.opts
+      .map((o) => ({ b: bitOf.get(o.supplierId), cents: toCents(o.price), eff: toCents(o.price) * (1 - offOf(o.supplierId) / 100) }))
+      .sort((x, y) => x.eff - y.eff),
   }));
   const sup = sids.map((id) => suppliers[id]);
   const full = rows.length;

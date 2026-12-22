@@ -140,6 +140,19 @@ with sync_playwright() as p:
     time.sleep(0.4)
     print('desfeito:', pg.locator('.lump').count())
 
+    # o Excel do orçamento traz os valores totais numa aba à parte
+    with pg.expect_download() as dl:
+        pg.click('.bhead [aria-label="Opções do orçamento"]')
+        pg.click('.menu__item:has-text("Exportar este orçamento")')
+    xp = f'{SHOTS}/orcamento.xlsx'
+    dl.value.save_as(xp)
+    try:
+        import openpyxl
+        wbk = openpyxl.load_workbook(xp)
+        ws = wbk['Só valor total'] if 'Só valor total' in wbk.sheetnames else None
+        print('excel aba valor total:', bool(ws), [c.value for c in ws[2]][:4] if ws else wbk.sheetnames)
+    except ImportError:
+        print('excel baixado (sem openpyxl para conferir)')
     pg.click('.subtab:has-text("Onde comprar")')
     pg.wait_for_selector('.suggest')
     print('onde comprar mostra:', pg.locator('.where .lump').count(), pg.inner_text('.where .lump__amount'))
